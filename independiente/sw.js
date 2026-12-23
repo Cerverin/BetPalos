@@ -1,5 +1,5 @@
 // Primero la red; sin conexión, lo último que se vio.
-const C = 'palosbet-1';
+const C = 'betpalos-1';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
