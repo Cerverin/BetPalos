@@ -16,7 +16,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer;min-height:
 :focus-visible{outline:3px solid var(--am);outline-offset:2px}
 .w{max-width:1200px;margin:auto;padding-inline:16px}
 header{background:#000;color:#fff;border-bottom:1px solid var(--line)}header .w{display:flex;align-items:center;gap:20px;min-height:60px}
-header b{font:700 24px "Barlow Condensed",sans-serif}
+header b{font:700 24px "Barlow Condensed",sans-serif;display:flex;align-items:center;gap:8px}
 nav{display:flex;gap:4px;margin-left:auto}nav a{color:#fff;text-decoration:none;padding:10px 14px;border-radius:6px;font-weight:600}nav a.on{background:var(--am);color:#111}
 .cab{color:#fff;padding-block:28px 44px}
 .cab p{margin-top:8px}.slips{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:20px;margin-top:24px}
@@ -59,7 +59,7 @@ footer{border-top:1px solid var(--line);margin-top:30px;padding-block:20px;color
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--am);color:#111;padding:12px 18px;border-radius:6px;font-weight:600;z-index:9;display:flex;gap:14px;align-items:center;width:max-content;max-width:92vw}#toast[hidden]{display:none}#toast button{min-height:32px;text-decoration:underline}
 @media(max-width:700px){.pk{grid-template-columns:1fr 1fr}.pf{grid-template-columns:1fr 1fr}.row.v{grid-template-columns:minmax(0,1fr) 42px 46px 56px 54px}.row.v.k{grid-template-columns:26px minmax(0,1fr) 58px 56px 54px}header .w{padding-inline:8px;flex-wrap:wrap;gap:0}header b{width:100%;padding:10px 9px 0}nav{margin:0;width:100%;justify-content:space-between}nav a{padding:10px 9px;font-size:15px}.kp{grid-template-columns:1fr 1fr}.prev{display:none}.row{grid-template-columns:minmax(0,1fr) 44px 50px 58px;font-size:14px;gap:4px;padding-inline:4px}.cal{grid-template-columns:86px 1fr 92px;font-size:14px}details.p summary{grid-template-columns:50px 1fr}}
 </style></head><body>
-<header><div class="w"><b>BetPalos</b><nav><a href="#hoy">Panel</a><a href="#partidos">Partidos</a><a href="#mis-apuestas">Mis apuestas</a><a href="#fiabilidad">Fiabilidad</a></nav></div></header>
+<header><div class="w"><b><img src="logo.svg" alt="" width="40" height="40">BetPalos</b><nav><a href="#hoy">Panel</a><a href="#partidos">Partidos</a><a href="#mis-apuestas">Mis apuestas</a><a href="#fiabilidad">Fiabilidad</a></nav></div></header>
 <main id="main"><div class="w sec">Cargando los partidos…</div></main>
 <footer><div class="w">Solo para mayores de 18 años. Las probabilidades son estimaciones y ninguna apuesta es segura. Si el juego deja de ser un juego, FEJAR atiende gratis en el 900 200 225.</div></footer>
 <div id="comb" hidden></div><div id="toast" role="status" hidden></div>
@@ -274,7 +274,7 @@ const refresca=()=>{if(vista()=='mis-apuestas'){if(document.activeElement?.id!='
  if(!db){dbs='no';clearTimeout(t);return refresca()}
  db.doc('ajustes/bote').onSnapshot(s=>{bote=s.exists?s.data().inicial:null;refresca()},()=>{});
  db.collection('apuestas').onSnapshot(s=>{clearTimeout(t);dbs='ok';bets=s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>b.creada-a.creada);refresca()},()=>{clearTimeout(t);dbs='no';refresca()})})();
-if(FUERA){for(const[rel,href]of[['manifest','manifest.webmanifest'],['apple-touch-icon','icono-192.png'],['icon','icono-192.png']]){const l=document.createElement('link');l.rel=rel;l.href=href;document.head.append(l)}
+if(FUERA){for(const[rel,href]of[['manifest','manifest.webmanifest'],['apple-touch-icon','icono-192.png?v=2'],['icon','icono-192.png?v=2']]){const l=document.createElement('link');l.rel=rel;l.href=href;document.head.append(l)}
  if('serviceWorker'in navigator&&location.protocol!='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
  // al volver a la app, comprueba si hay apuestas nuevas
  let vez=Date.now();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-vez>36e5&&!C.length)location.reload()})}
