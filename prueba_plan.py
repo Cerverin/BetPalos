@@ -3,12 +3,12 @@ import sys, os, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plan as A, fuentes as F
 T = lambda d, h, m=0: dt.datetime(2027, 1, d, h, m, tzinfo=F.MADRID)
-P = lambda liga, l, v, t, gid="fut", dep="futbol": {"liga": liga, "local": l, "visit": v, "hora": t, "gid": gid, "deporte": dep}
-C = {"fut": 3, "uefa": 2, "usa": 2}
+P = lambda liga, l, v, t, gid="fut": {"liga": liga, "local": l, "visit": v, "hora": t, "gid": gid, "imp": {"LaLiga": 9, "Premier League": 9, "Serie A": 8, "Champions League": 10}.get(liga, 2)}
+C = {"fut": 3, "uefa": 2, "menores": 1}
 sabado = [P("LaLiga", "Elche", "Getafe", T(16, 14)), P("LaLiga", "Real Madrid", "Barcelona", T(16, 21)), P("Premier League", "Leeds", "Hull", T(16, 16)),
-          P("Premier League", "Liverpool", "Arsenal", T(16, 18, 30)), P("Serie A", "Inter", "Milan", T(16, 20, 45)), P("NBA", "Miami Heat", "Utah Jazz", T(17, 1), "usa", "baloncesto")]
+          P("Premier League", "Liverpool", "Arsenal", T(16, 18, 30)), P("Serie A", "Inter", "Milan", T(16, 20, 45)), P("Liga boliviana", "Bolivar", "Aurora", T(17, 1), "menores")]
 champions = [P("Champions League", "Real Madrid", "Bayern Munich", T(20, 21), "uefa"), P("Champions League", "Benfica", "Arsenal", T(20, 21), "uefa")]
-flojo = [P("NBA", "Miami Heat", "Utah Jazz", T(19, 1), "usa", "baloncesto")]
+flojo = [P("Liga boliviana", "Bolivar", "Aurora", T(19, 1), "menores")]
 def dia(ps, d, quedan, lee=9):
     a = T(d, lee); c = A.presupuesto(quedan, ps, a)
     pl = A.planifica(ps, C, {g: a for g in C}, a, c)

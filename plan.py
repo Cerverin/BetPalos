@@ -1,40 +1,50 @@
 """Decide cada día a qué horas se vuelven a leer las cuotas, sin pasar del cupo gratis de OddsPapi.
 Cada lectura va unos 75 minutos antes de los partidos que más interesan: las alineaciones ya están saliendo y hay más mercados."""
-import datetime as dt
-import fuentes as F
+import unicodedata, datetime as dt
+from zoneinfo import ZoneInfo
 
 ANTES = dt.timedelta(minutes=75)
 ALCANCE = dt.timedelta(hours=3, minutes=30)   # partidos que se benefician de una lectura
 MINIMO = 3.0                                  # interés por consulta para que merezca la pena
 RESERVA = 6                                   # consultas del mes que no se tocan, para poder terminar una lectura
-LIGA = {"Champions League": 6, "LaLiga": 5, "Premier League": 5, "Copa del Rey": 4, "Europa League": 4, "Nations League": 4, "NFL": 3, "NCAA (bowls)": 1.5, "Eurocup": 1.5,
-        "Serie A": 3, "Bundesliga": 3, "Ligue 1": 2.5, "Euroliga": 2.5, "Liga ACB": 2.5, "Conference League": 2.5, "NBA": 2}
+MADRID = ZoneInfo("Europe/Madrid")
 CLUBES = ("real madrid", "barcelona", "ath madrid", "atletico madrid", "liverpool", "arsenal", "man city", "man united", "manchester", "chelsea",
           "bayern", "dortmund", "psg", "paris sg", "paris saint germain", "inter", "milan", "juventus", "napoli", "tottenham")
-# lunes a domingo: cuánto fútbol y baloncesto suele haber. Sirve para guardar consultas para los días fuertes.
+# lunes a domingo: cuánto fútbol suele haber. Sirve para guardar consultas para los días fuertes.
 SEMANA = (0.7, 1.1, 1.2, 1.0, 0.8, 1.7, 1.6)
 
 
+def llano(s):
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    return " ".join("".join(c if c.isalnum() else " " for c in s).split())
+
+
 def interes(p):
-    v = LIGA.get(p["liga"], 1) * (1.3 if p["deporte"] == "futbol" else 1)   # el fútbol, primero
-    if p["deporte"] != "nfl":
-        n = sum(any(f" {c} " in f" {F.llano(p[l])} " for c in CLUBES) for l in ("local", "visit"))
-        v *= (1, 1.5, 2.2)[n]
-    return v
+    n = sum(any(f" {c} " in f" {llano(p[l])} " for c in CLUBES) for l in ("local", "visit"))
+    return (p.get("imp", 1) / 4) ** 2 * (1, 1.5, 2.2)[n]   # la importancia de la competición (1 a 10) pesa más cuanto mayor es
 
 
 def fin_del_dia(ahora):
     d = ahora.date() + dt.timedelta(days=ahora.hour >= 6)
-    return dt.datetime.combine(d, dt.time(6), F.MADRID)   # la NBA de madrugada es de hoy
+    return dt.datetime.combine(d, dt.time(6), MADRID)   # lo de madrugada (América) cuenta como hoy
+
+
+def dias_del_mes(ahora):
+    """Peso de los días que quedan de mes después de hoy."""
+    fin = (ahora.date().replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+    return sum(SEMANA[(ahora.date() + dt.timedelta(days=i)).weekday()] for i in range(1, (fin - ahora.date()).days))
+
+
+def parte_de_hoy(quedan, ahora):
+    w = SEMANA[ahora.weekday()]
+    return max(0, quedan - RESERVA) * w / (w + dias_del_mes(ahora))
 
 
 def presupuesto(quedan, partidos, ahora):
-    """Parte del cupo del mes que le toca a hoy: más cuando hay muchos partidos o son importantes."""
-    fin = (ahora.date().replace(day=28) + dt.timedelta(days=4)).replace(day=1)
-    otros = sum(SEMANA[(ahora.date() + dt.timedelta(days=i)).weekday()] for i in range(1, (fin - ahora.date()).days))
+    """Lo que se puede gastar en releer durante el día: más cuando hay muchos partidos o son importantes."""
     hoy = sum(interes(p) for p in partidos if ahora < p["hora"] < fin_del_dia(ahora))
-    peso = min(2.5, max(0.3, hoy / 25))   # 25: un día normal
-    return int(max(0, quedan - RESERVA) * peso / (peso + otros))
+    peso = min(2.5, hoy / 25)   # 25: un día normal
+    return int(max(0, quedan - RESERVA) * peso / (peso + dias_del_mes(ahora) + 0.01) / 2)
 
 
 def planifica(partidos, coste, leido, ahora, cupo):
@@ -48,7 +58,7 @@ def planifica(partidos, coste, leido, ahora, cupo):
         for g in {p["gid"] for p in ps}:
             suyos = [p for p in ps if p["gid"] == g]
             for ini in {p["hora"] for p in suyos}:
-                t = min(ini - ANTES, noche)   # de madrugada no se actualiza: la NBA se lee antes de acostarse
+                t = min(ini - ANTES, noche)   # de madrugada no se actualiza
                 if t < ahora + dt.timedelta(minutes=45) or coste[g] > cupo:
                     continue
                 cubre = [p for p in suyos if t < p["hora"] <= t + ALCANCE or t == noche <= p["hora"]]
@@ -66,7 +76,7 @@ def planifica(partidos, coste, leido, ahora, cupo):
         leido.setdefault(g, []).append(t); cupo -= coste[g]
         out.append({"hora": t.isoformat(timespec="minutes"), "gid": g, "por": f"{p['local']} – {p['visit']}", "n": n})
     # bajas, alineaciones y titulares no gastan cupo: siempre hay un repaso por la tarde
-    tarde = dt.datetime.combine(ahora.date(), dt.time(17), F.MADRID)
+    tarde = dt.datetime.combine(ahora.date(), dt.time(17), MADRID)
     if ahora < tarde and ps and not any(abs(dt.datetime.fromisoformat(x["hora"]) - tarde) < dt.timedelta(hours=1, minutes=30) for x in out):
         out.append({"hora": tarde.isoformat(timespec="minutes"), "gid": None, "por": "", "n": 0})
     return sorted(out, key=lambda x: x["hora"])

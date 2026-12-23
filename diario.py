@@ -14,12 +14,11 @@ WEB = os.path.join(F.AQUI, "web")
 PESO_MODELO = {"1x2": 0, "doble": 0, "ambos": 0, "goles": 0}
 PESO_RESTO = 0.35
 # Familias de mercados: sirven para que cada nivel tenga variedad. La web tiene la misma tabla (`FAM`).
-FAMILIAS = {"goles": "goles puntos ambos correctscore exactscore oddeven firstgoal lastgoal highestscoringh highestscoringperiod toscore "
-                     "toscoreinbh cleansheet bothscoreinallperiods scoreinallperiods scorelessquarter racetopoints firstscore",
+FAMILIAS = {"goles": "goles ambos correctscore exactscore oddeven firstgoal lastgoal highestscoringh toscore "
+                     "toscoreinbh cleansheet",
             "handicap": "handicap handicap3", "corners": "corners firstcorner lastcorner racetocorners",
             "tarjetas": "tarjetas totals-red-cards bookings", "tiros": "tiros puerta paradas shotsongoal", "faltas": "faltas",
-            "especiales": "penaltyawarded totals-own-goals totals-penalties-missed overtime safety twopointconversion firstdrivescore "
-                          "totals-touchdowns totals-fieldgoals totals-sacks"}
+            "especiales": "penaltyawarded totals-own-goals totals-penalties-missed"}
 FAMILIAS = {m: f for f, ms in FAMILIAS.items() for m in ms.split()}
 RECOMIENDA = ("mercado", "mezcla", "aprox", "casa")
 
@@ -75,7 +74,7 @@ def es_firme(p, k):
 def boletos(partidos, hoy, ahora):
     """Al menos 10 opciones por nivel. Misma casa, un partido por selección, cuota total de 2 a 4.
     La web repite este mismo cálculo (función `genera`) cuando se filtra: si cambia aquí, cámbialo allí."""
-    fin = dt.datetime.combine(hoy + dt.timedelta(days=1), dt.time(6), F.MADRID)   # la NBA de esta noche cuenta como hoy
+    fin = dt.datetime.combine(hoy + dt.timedelta(days=1), dt.time(6), F.MADRID)   # lo de esta madrugada cuenta como hoy
     cand = []
     for casa in F.CASAS:
         patas = []
@@ -92,12 +91,10 @@ def boletos(partidos, hoy, ahora):
                         patas.append((pr * o, pr, o, casa, i, k))
         patas.sort(key=lambda x: -x[0])
         mejores, porp, porf = [], {}, {}
-        sitio = -(-40 // max(1, len({partidos[x[4]]["deporte"] for x in patas})))   # cada deporte tiene su hueco
         for x in patas:
-            d = partidos[x[4]]["deporte"]
             f, m = familia(x[5]), (x[4], *x[5][:2])   # m: el mismo mercado con otra línea
-            if porf.get(m, 0) < 2 and porp.get(x[4], 0) < 9 and porf.get((d, f), 0) < 6 and porf.get(d, 0) < sitio and porf.get((f, x[4]), 0) < 3 and len(mejores) < 40:
-                porp[x[4]] = porp.get(x[4], 0) + 1; porf[d, f] = porf.get((d, f), 0) + 1; porf[d] = porf.get(d, 0) + 1
+            if porf.get(m, 0) < 2 and porp.get(x[4], 0) < 9 and porf.get(f, 0) < 6 and porf.get((f, x[4]), 0) < 3 and len(mejores) < 40:
+                porp[x[4]] = porp.get(x[4], 0) + 1; porf[f] = porf.get(f, 0) + 1
                 porf[m] = porf.get(m, 0) + 1
                 porf[f, x[4]] = porf.get((f, x[4]), 0) + 1; mejores.append(x)
         for n in range(1, MAX_PATAS + 1):
@@ -111,15 +108,6 @@ def boletos(partidos, hoy, ahora):
     for nombre, lo, hi in NIVELES:
         nivel = [x for x in cand if lo <= x[2] < hi]
         elegidas, usos = [], {}
-        # primero, tres de fútbol y dos de cada otro deporte que se juegue hoy (sin repetir selección); luego, las mejores
-        deps = lambda x: {partidos[y[4]]["deporte"] for y in x[3]}
-        for d in sorted({e for x in nivel for e in deps(x)}):
-            for _ in range(3 if d == "futbol" else 2):
-                x = next((x for x in nivel if deps(x) == {d} and all((y[4], *y[5][:2]) not in usos for y in x[3])), None)
-                if x:
-                    elegidas.append(x)
-                    for i in (*[(y[4], *y[5][:2]) for y in x[3]], *{familia(y[5]) for y in x[3]}):
-                        usos[i] = usos.get(i, 0) + 1
         # variedad: ni una selección ni una familia de mercados se repite más de lo imprescindible para llegar a 10
         for tope, tfam in ((1, 2), (1, 3), (2, 4), (3, 6), (5, 10), (99, 99)):
             for x in nivel:
@@ -253,8 +241,8 @@ def main(modo="todo"):
         "generado": ahora.isoformat(timespec="minutes"), "dia": hoy.isoformat(), "fuente": fuente, "avisos": avisos,
         "plan": [{k: x[k] for k in ("hora", "por", "n")} for x in estado.get("plan", []) if not x.get("hecha")],
         "boletos": bs,
-        "partidos": [{"liga": p["liga"], "div": p["div"], "deporte": p["deporte"], "hora": p["hora"].isoformat(timespec="minutes"),
-                      "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {}, "leido": p.get("leido"), "menor": int(bool(p.get("menor"))),
+        "partidos": [{"liga": p["liga"], "div": p["div"], "hora": p["hora"].isoformat(timespec="minutes"),
+                      "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {}, "leido": p.get("leido"), "menor": int(bool(p.get("menor"))), "imp": p.get("imp", 1),
                       "med": {s: [round(x, 2) for x in v] for s, v in p["med"].items()} if p["med"] else None,
                       "m": [[*k, round(pr, 4) if pr else None, org, p["cuotas"].get(k, {}).get("bet365"),
                              p["cuotas"].get(k, {}).get("winamax"), int(es_firme(p, k) and org != "mezcla")]
@@ -272,7 +260,7 @@ def main(modo="todo"):
                          **{k: b[k] for k in ("nombre", "casa", "cuota", "prob", "valor", "firme")},
                          "patas": [{**x, "div": partidos[x["partido"]]["div"], "dia": partidos[x["partido"]]["hora"].date().isoformat(),
                                     "hora": partidos[x["partido"]]["hora"].isoformat(), "id": partidos[x["partido"]].get("id"),
-                                    "ids": partidos[x["partido"]].get("ids", {}).get(tuple(x["k"])), "deporte": partidos[x["partido"]]["deporte"], "local": partidos[x["partido"]]["local"], "visit": partidos[x["partido"]]["visit"]} for x in b["patas"]]})
+                                    "ids": partidos[x["partido"]].get("ids", {}).get(tuple(x["k"])), "local": partidos[x["partido"]]["local"], "visit": partidos[x["partido"]]["visit"]} for x in b["patas"]]})
     liquida(hist, historico)
     escribe("historial.json", hist)
     print(len(partidos), "partidos,", len(bs), "apuestas, fuente", fuente); print("\n".join(avisos))

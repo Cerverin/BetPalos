@@ -163,6 +163,8 @@ def mercados(mod, local, visit, extra=(), arbitro=None):
         # además de las líneas habituales, las que ofrezcan las casas
         for l in {*lineas, *(k[3] for k in extra if k[0] == s and k[1] == eq)}:
             o = mas_de(d, l)
+            if l % 1 == 0:   # línea entera: si sale justo devuelven, así que cuenta solo lo demás
+                o /= max(1e-9, 1 - (d[int(l)] if 0 <= l < len(d) else 0))
             P[s, eq, "mas", l], P[s, eq, "menos", l] = o, 1 - o
 
     tot = [0.0] * 21
@@ -221,7 +223,8 @@ def acierto(clave, p):
     if s == "halftime-fulltime":
         return sel == signo(des) + "/" + signo(fin)
     if s == "handicap":
-        return (gh - ga if sel == "1" else ga - gh) + l > 0
+        v = (gh - ga if sel == "1" else ga - gh) + l
+        return "nula" if v == 0 else v > 0
     if s == "handicap3":
         return sel == signo((gh + l, ga))
     if s == "ambos":
@@ -247,4 +250,4 @@ def acierto(clave, p):
     else:
         v = (gh, ga) if s == "goles" else p[s]
     x = sum(v) if eq == "" else v[n]
-    return (x > l) == (sel == "mas")
+    return "nula" if x == l else (x > l) == (sel == "mas")

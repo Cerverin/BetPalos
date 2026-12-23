@@ -8,10 +8,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modelo as M, fuentes as F
 
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/"
-LIGA = {"SP1": "esp.1", "E0": "eng.1", "I1": "ita.1", "D1": "ger.1", "F1": "fra.1", "SP2": "esp.2", "E1": "eng.2", "P1": "por.1",
-        "N1": "ned.1", "B1": "bel.1", "T1": "tur.1", "G1": "gre.1", "SC0": "sco.1", "I2": "ita.2", "D2": "ger.2", "F2": "fra.2",
-        "Champions League": "uefa.champions", "Europa League": "uefa.europa", "Conference League": "uefa.europa.conf",
-        "Copa del Rey": "esp.copa_del_rey", "Nations League": "uefa.nations"}
+LIGA = {"SP1": "esp.1", "E0": "eng.1", "I1": "ita.1", "D1": "ger.1", "F1": "fra.1", "SP2": "esp.2", "E1": "eng.2", "E2": "eng.3", "E3": "eng.4", "P1": "por.1",
+        "N1": "ned.1", "B1": "bel.1", "T1": "tur.1", "G1": "gre.1", "SC0": "sco.1", "SC1": "sco.2", "I2": "ita.2", "D2": "ger.2", "F2": "fra.2",
+        "Champions League": "uefa.champions", "Europa League": "uefa.europa", "Conference League": "uefa.europa.conf", "Champions femenina": "uefa.wchampions",
+        "Copa del Rey": "esp.copa_del_rey", "Supercopa de España": "esp.super_cup", "Nations League": "uefa.nations", "Eurocopa": "uefa.euro", "Mundial": "fifa.world",
+        "Amistosos de selecciones": "fifa.friendly", "Copa África": "caf.nations", "FA Cup": "eng.fa", "Copa de la Liga inglesa": "eng.league_cup", "EFL Trophy": "eng.trophy",
+        "National League": "eng.5", "Copa de Italia": "ita.coppa_italia", "Copa de Alemania": "ger.dfb_pokal", "Copa de Francia": "fra.coupe_de_france",
+        "Copa de Portugal": "por.taca.portugal", "Copa de Países Bajos": "ned.cup", "MLS": "usa.1", "Liga MX": "mex.1", "Liga saudí": "ksa.1", "Copa del Rey saudí": "ksa.kings.cup",
+        "Copa Libertadores": "conmebol.libertadores", "Copa Sudamericana": "conmebol.sudamericana", "A-League": "aus.1", "J1 League": "jpn.1", "Liga sudafricana": "rsa.1",
+        "Liga rusa": "rus.1", "Bundesliga austriaca": "aut.1", "Superliga danesa": "den.1", "Superliga suiza": "sui.1", "Liga checa": "cze.1", "Liga rumana": "rou.1",
+        "Liga israelí": "isr.1", "Liga F": "esp.w.1"}
 GRANDES = {"SP1", "E0", "I1", "D1", "F1"}
 DIAS, ULTIMOS, MAX_FICHAS, MAX_NOTICIAS = 5, 5, 320, 60
 
@@ -61,10 +67,8 @@ def parecido(a, b):
 def eventos(partidos, avisos):
     """Une cada partido con el de ESPN: misma hora y nombres parecidos."""
     def ruta(p):
-        if p["deporte"] == "futbol":
-            s = LIGA.get(p["div"]) or LIGA.get(p["liga"])
-            return s and "soccer/" + s
-        return {"NBA": "basketball/nba", "NFL": "football/nfl"}.get(p["liga"])
+        s = LIGA.get(p["div"]) or LIGA.get(p["liga"])
+        return s and "soccer/" + s
     # el día de ESPN es el de Nueva York
     dia = lambda p: (p["hora"].astimezone(dt.timezone.utc) - dt.timedelta(hours=5)).strftime("%Y%m%d")
     dias = {(ruta(p), dia(p)) for p in partidos if ruta(p)}
@@ -82,11 +86,10 @@ def eventos(partidos, avisos):
         p["espn"] = mejor[1]
 
 
-def ultimos(ruta, eq, hoy):
+def ultimos(eq, hoy):
     """Últimos partidos oficiales de un equipo, el más reciente primero."""
-    base = "soccer/all" if ruta.startswith("soccer") else ruta
     out = []
-    for e in espn(f"{base}/teams/{eq}/schedule").get("events", []):
+    for e in espn(f"soccer/all/teams/{eq}/schedule").get("events", []):
         c = e["competitions"][0]
         if not c["status"]["type"].get("completed") or "friendly" in (e.get("league") or {}).get("slug", ""):
             continue
@@ -106,26 +109,17 @@ def linea(pos):
     return 3 if pos.startswith(("F", "CF", "LF", "RF", "S")) else 2
 
 
-def ficha(ruta, ev):
+def ficha(ev):
     """Resumen de un partido jugado: alineación y números de cada jugador. Se guarda, porque ya no cambia."""
-    s = espn(f"{ruta}/summary?event={ev}")
-    out = {}
-    if ruta.startswith("soccer"):
-        for r in s.get("rosters", []):
-            js = []
-            for j in r.get("roster", []):
-                v = {x["name"]: x.get("value") or 0 for x in j.get("stats", [])}
-                js.append([j["athlete"]["displayName"], linea(j["position"]["abbreviation"]), int(j["starter"]),
-                           *(int(v.get(k, 0)) for k in ("totalGoals", "totalShots", "shotsOnTarget", "foulsCommitted", "yellowCards", "redCards"))])
-            if js:
-                out[r["team"]["id"]] = [r.get("formation"), js]
-    else:
-        for r in s.get("boxscore", {}).get("players", []):
-            t = r["statistics"][0]; ks = t["names"]
-            js = [[j["athlete"]["displayName"], 0, int(bool(j.get("starter"))),
-                   *(j["stats"][ks.index(k)] for k in ("MIN", "PTS", "REB", "AST"))]
-                  for j in t["athletes"] if j.get("stats")]
-            out[r["team"]["id"]] = [None, js]
+    s, out = espn(f"soccer/all/summary?event={ev}"), {}
+    for r in s.get("rosters", []):
+        js = []
+        for j in r.get("roster", []):
+            v = {x["name"]: x.get("value") or 0 for x in j.get("stats", [])}
+            js.append([j["athlete"]["displayName"], linea((j.get("position") or {}).get("abbreviation", "")), int(j["starter"]),
+                       *(int(v.get(k, 0)) for k in ("totalGoals", "totalShots", "shotsOnTarget", "foulsCommitted", "yellowCards", "redCards"))])
+        if js:
+            out[r["team"]["id"]] = [r.get("formation"), js]
     return out
 
 
@@ -135,12 +129,12 @@ def fichas(pedidas, avisos):
     if os.path.exists(f):
         with open(f, encoding="utf-8") as h:
             guarda = json.load(h)
-    faltan = [x for x in dict.fromkeys(pedidas) if x[1] not in guarda]
+    faltan = [x for x in dict.fromkeys(pedidas) if x not in guarda]
     if len(faltan) > MAX_FICHAS:
         avisos.append(f"Alineaciones: {len(faltan) - MAX_FICHAS} partidos quedan para la próxima actualización")
-    nuevas = en_paralelo(lambda x: ficha(*x), faltan[:MAX_FICHAS], avisos, "Alineaciones de ESPN", 10)
-    usadas = {x[1] for x in pedidas}
-    guarda = {k: v for k, v in guarda.items() if k in usadas} | {x[1]: v for x, v in nuevas.items()}
+    nuevas = en_paralelo(ficha, faltan[:MAX_FICHAS], avisos, "Alineaciones de ESPN", 10)
+    usadas = set(pedidas)
+    guarda = {k: v for k, v in guarda.items() if k in usadas} | nuevas
     os.makedirs(F.CACHE, exist_ok=True)
     with open(f, "w", encoding="utf-8") as h:
         json.dump(guarda, h, ensure_ascii=False, separators=(",", ":"))
@@ -184,22 +178,6 @@ def once(eq, ult, fich, fuera):
             "once": [[k, js[k]["pos"].most_common(1)[0][0], js[k]["tit"], *js[k]["v"][:5]] for k in xi]}, ausentes
 
 
-def quinteto(eq, ult, fich, fuera):
-    js, n = {}, 0
-    for i, u in enumerate(ult):
-        f = fich.get(u["id"], {}).get(eq)
-        if not f:
-            continue
-        n += 1
-        for nom, _, tit, *v in f[1]:
-            x = js.setdefault(nom, {"w": 0, "tit": 0, "n": 0, "v": [0] * 4})
-            x["w"] += 0.85 ** i * tit; x["tit"] += tit; x["n"] += 1
-            x["v"] = [a + float(b if re.fullmatch(r"[\d.]+", str(b)) else 0) for a, b in zip(x["v"], v)]
-    no = {F.llano(a) for a in fuera}
-    xi = sorted((k for k in js if js[k]["tit"] and F.llano(k) not in no), key=lambda k: -js[k]["w"])[:5]
-    return {"de": n, "forma": None, "once": [[k, 0, js[k]["tit"], *(round(v / js[k]["n"], 1) for v in js[k]["v"])] for k in xi]} if n > 1 and xi else None
-
-
 # ---------- bajas ----------
 PARTES = {"thigh": "muslo", "knee": "rodilla", "hamstring": "isquiotibiales", "ankle": "tobillo", "calf": "gemelo", "groin": "aductor", "foot": "pie",
           "back": "espalda", "shoulder": "hombro", "hip": "cadera", "muscle": "músculo", "muscular": "músculo", "achilles": "tendón de Aquiles",
@@ -235,23 +213,6 @@ def bajas_premier():
     return out
 
 
-def bajas_usa(ruta):
-    est = {"Out": "Baja", "Doubtful": "Muy dudoso", "Questionable": "En duda", "Day-To-Day": "En duda", "Suspension": "Sanción", "Injured Reserve": "Lesión larga"}
-    out = {}
-    for t in espn(ruta + "/injuries")["injuries"]:
-        js = {}
-        for i in t["injuries"]:
-            d = i.get("details") or {}
-            e = est.get(i.get("status"))
-            if e and i["athlete"]["displayName"] not in js:
-                v = d.get("returnDate")
-                js[i["athlete"]["displayName"]] = [i["athlete"]["displayName"], e, ", ".join(filter(None, (
-                    parte(d.get("type")), f"vuelve hacia el {int(v[8:10])} {list(MESES.values())[int(v[5:7]) - 1]}" if v and e != "En duda" else "")))]
-        orden = list(est.values())
-        out[t["displayName"]] = sorted(js.values(), key=lambda x: orden.index(x[1]))
-    return out
-
-
 # ---------- Google News ----------
 PALABRAS = "lesión OR baja OR duda OR convocatoria OR sancionado OR alineación OR rotaciones"
 INTERES = re.compile(r"lesi|\bbajas?\b|\bdudas?\b|sanci|convoca|alineaci|\bonces?\b|rotaci|descans|regres|vuelve|recupera|expuls|dimi|destitu|cesad|entrenador|ausen|parte médico|se pierde|operad|roja|injur|doubt|suspend|lineup|return", re.I)
@@ -277,11 +238,10 @@ def nombra(t, eq):
 
 def noticias(p):
     a, b = p["nom"]
-    extra = "" if p["deporte"] == "futbol" else " " + {"NBA": "NBA", "NFL": "NFL"}.get(p["liga"], "baloncesto")
     vistos, out = [], []
-    for t in titulares(f'("{a}" OR "{b}") ({PALABRAS}){extra}', 4):
+    for t in titulares(f'("{a}" OR "{b}") ({PALABRAS})', 4):
         ea, eb = nombra(t[0], a), nombra(t[0], b)
-        if p["deporte"] == "futbol" and re.search(r"\bNBA\b|\bNFL\b|basket|baloncesto", " ".join(t[:2]), re.I):
+        if p["liga"] and re.search(r"\bNBA\b|\bNFL\b|basket|baloncesto", " ".join(t[:2]), re.I):
             continue
         if RUIDO.search(t[0]) or not INTERES.search(t[0]) or not (ea or eb):
             continue
@@ -346,24 +306,22 @@ def reune(partidos, historico, hoy, avisos):
     """Pone p["arb"] (para el modelo) y devuelve {clave del partido: contexto}."""
     ahora = dt.datetime.now(F.MADRID)
     ps = [p for p in partidos if ahora - dt.timedelta(hours=3) < p["hora"] < ahora + dt.timedelta(days=DIAS)]
-    ps.sort(key=lambda p: (p.get("menor") or p["deporte"] == "futbol" and p["div"] not in GRANDES and bool(p["div"]), p["hora"]))
+    ps.sort(key=lambda p: (-(p.get("imp") or 3) // 3, p["hora"]))   # si no da para todos, antes los importantes
     eventos(ps, avisos)
     con = [p for p in ps if p["espn"]]
-    eqs = {(p["espn"][0], t["id"]) for p in con for t in p["espn"][2:4]}
-    ult = en_paralelo(lambda x: ultimos(*x, hoy), sorted(eqs), avisos, "Últimos partidos de ESPN")
-    ped = [("soccer/all" if p["espn"][0].startswith("soccer") else p["espn"][0], u["id"]) for p in con if p["deporte"] != "nfl"
-           for t in p["espn"][2:4] for u in ult.get((p["espn"][0], t["id"]), [])]
+    eqs = {t["id"] for p in con for t in p["espn"][2:4]}
+    ult = en_paralelo(lambda x: ultimos(x, hoy), sorted(eqs), avisos, "Últimos partidos de ESPN")
+    ped = [u["id"] for p in con for t in p["espn"][2:4] for u in ult.get(t["id"], [])]
     fich = fichas(ped, avisos)
     fuentes = {"E0": bajas_premier} if any(p["div"] == "E0" for p in con) else {}
-    fuentes |= {l: (lambda r=r: bajas_usa(r)) for l, r in (("NBA", "basketball/nba"), ("NFL", "football/nfl")) if any(p["liga"] == l for p in con)}
     baj = en_paralelo(lambda k: fuentes[k](), list(fuentes), avisos, "Bajas")
     for i, p in enumerate(ps):
-        p["nom"] = tuple(t.get("shortDisplayName") if p["deporte"] == "futbol" and len(t.get("shortDisplayName") or "") > 5 else t["displayName"]
+        p["nom"] = tuple(t.get("shortDisplayName") if len(t.get("shortDisplayName") or "") > 5 else t["displayName"]
                          for t in p["espn"][2:4]) if p["espn"] else (p["local"], p["visit"])
-        p["ult"] = [ult.get((p["espn"][0], t["id"])) for t in p["espn"][2:4]] if p["espn"] else [None, None]
+        p["ult"] = [ult.get(t["id"]) for t in p["espn"][2:4]] if p["espn"] else [None, None]
     idx = range(len(ps))
     nots = en_paralelo(lambda i: noticias(ps[i]), idx[:MAX_NOTICIAS], avisos, "Noticias", 3)
-    narb = en_paralelo(lambda i: noticia_arbitro(ps[i]), [i for i in idx if ps[i]["deporte"] == "futbol" and not ps[i].get("arbitro")
+    narb = en_paralelo(lambda i: noticia_arbitro(ps[i]), [i for i in idx if not ps[i].get("arbitro")
                                                          and (ps[i]["div"] in GRANDES or not ps[i]["div"])][:30], avisos, "Árbitros", 3)
     tabla = {d: M.arbitros(historico[d], hoy) for d in {p["div"] for p in ps if p["div"]}
              if any((q["raw"].get("Referee") or "").strip() for q in historico[d][-50:])}
@@ -377,7 +335,7 @@ def reune(partidos, historico, hoy, avisos):
         for d in [div] if div else [x for x in historico if historico[x]]:
             if d not in cif:
                 cif[d] = cifras(historico[d], hoy)
-            e = nombre if nombre in cif[d] else None if div else F.empareja(nombre, cif[d])
+            e = nombre if nombre in cif[d] else None if div else F.empareja(nombre, cif[d], estricto=True)
             if e:
                 return {**cif[d][e], "liga": F.LIGAS[d]}
     for i, p in enumerate(ps):
@@ -390,17 +348,17 @@ def reune(partidos, historico, hoy, avisos):
             liga, ev, *ts, campo = p["espn"]
             c["espn"] = [liga, ev]; c["campo"] = campo
             for lado, t in zip("LV", ts):
-                u = ult.get((liga, t["id"]), [])
+                u = ult.get(t["id"], [])
                 b = baj.get(p["div"] or p["liga"], {})
                 n = max(b, key=lambda k: parecido(k, t["displayName"]), default=None)
                 b = b[n] if n and parecido(n, t["displayName"]) > 0.7 else []
                 no = [x[0] for x in b if x[1] not in ("En duda",)]
-                o, aus = (once if p["deporte"] == "futbol" else lambda *a: (quinteto(*a), []))(t["id"], u, fich, no) if p["deporte"] != "nfl" else (None, [])
+                o, aus = once(t["id"], u, fich, no)
                 ya = {F.llano(x[0]).split()[-1] for x in b}
                 c[lado] = {"xi": o, "bajas": (b + [x for x in aus if F.llano(x[0]).split()[-1] not in ya])[:14],
                            "ult": [[x["fecha"], x["rival"], int(x["casa"]), int(x["a"]), int(x["b"])] for x in u],
                            "desc": (p["hora"].date() - dt.date.fromisoformat(u[0]["fecha"])).days if u else None}
-        if p["deporte"] == "futbol" and not p.get("menor"):
+        if not p.get("menor") or p["div"]:
             n = {l: numeros(p[k], p["div"]) for l, k in (("L", "local"), ("V", "visit"))}
             if any(n.values()):
                 c["num"] = n
@@ -443,7 +401,7 @@ def jugadores(p, c):
         e = next((e for x, e in bajas if igual(x)), None)
         if e:
             out["duda" if e in ("En duda", "Sanción posible") else "no"].append(q)
-        elif p["deporte"] == "futbol" and len(onces) == 2 and not any(igual(x) for x in xi):
+        elif len(onces) == 2 and not any(igual(x) for x in xi):
             out["banca"].append(q)
     return {k: v for k, v in out.items() if v}
 

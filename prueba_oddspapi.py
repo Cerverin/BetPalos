@@ -37,13 +37,13 @@ class Reloj(dt.datetime):
     def now(cls, tz=None): return cls(2026, 12, 23, 12, tzinfo=F.MADRID)
 F.dt = type("dt", (), {**vars(dt), "datetime": Reloj})
 H, M2 = "2026-12-23T20:00:00.000Z", "2026-12-24T20:00:00.000Z"
-FIX = [("a", 8, 10, "LaLiga", "Spain", H), ("b", 206, 10, "Championship", "Scotland", H), ("c", 999, 11, "Pro A", "Tunisia", H), ("d", 998, 11, "U19 League", "Italy", H),
-       ("e", 27625, 14, "NCAA", "USA", H), ("f", 138, 11, "Euroleague", "International", M2), ("g", 997, 10, "Friendlies", "World", H)]
+FIX = [("a", 8, 10, "LaLiga", "Spain", H), ("b", 206, 10, "Championship", "Scotland", H), ("c", 999, 10, "Ligue 1", "Mali", H), ("d", 998, 10, "U19 League", "Italy", H),
+       ("e", 7, 10, "UEFA Champions League", "International Clubs", M2), ("f", 138, 11, "Euroleague", "International", H)]
 av = []; hoy = dt.date(2026, 12, 23)
 EQ = {d: ["Betis", "Ath Madrid", "Ath Bilbao"] if d == "SP1" else [] for d in F.LIGAS}
 api = F.OddsPapi("K", hoy, av); ps, casas = api.partidos(EQ, "todo")
-assert [set(map(int, g.split(","))) for g in api.coste] == [set(F.GRANDES), {206, 999, 27625, 138}], api.coste   # uno por deporte, sin juveniles ni amistosos
-assert api.hechas == 1 + 3 + 2 + 1, api.hechas   # calendario, grandes, menores y catálogo de mercados
+assert [(set(map(int, g.split(","))), n) for g, n in api.coste.items()] == [(set(F.GRANDES), 3), ({206, 999}, 1)], api.coste   # solo fútbol, sin juveniles
+assert api.hechas == 1 + 3 + 1 + 1, api.hechas   # calendario, grandes, menores y catálogo de mercados
 api2 = F.OddsPapi("K", hoy, av); assert len(api2.partidos(EQ, [])[0]) == len(ps) and api2.hechas == 0   # recalcular no gasta
 p = ps[0]
 assert (p["local"], p["visit"], p["div"]) == ("Betis", "Ath Madrid", "SP1"), p
@@ -73,4 +73,7 @@ for k, v in {("1x2@p1", "", "2", None): True, ("goles@p2", "", "mas", 1.5): True
              ("doble@p1", "", "1X", None): False, ("corners", "", "mas", 8.5): True}.items():
     assert M.acierto(k, r) is v, (k, M.acierto(k, r))
 assert M.acierto(("drawnobet@p2", "", "1", None), {"goles": (1., 1.), "raw": {"HTHG": "0", "HTAG": "0"}}) == "nula"
+for a, b in {"Greenock Morton FC": "Morton", "Olympiacos Piraeus": "Olympiakos", "POT Iraklis": "Iraklis", "Sporting Gijon": "Sp Gijon", "Ayr United FC": "Ayr",
+             "Queens Park FC": "Queen's Park", "Al Nassr": None}.items():
+    q = F.empareja(a, ["Morton", "Olympiakos", "Iraklis", "Sp Gijon", "Ayr", "Queen's Park", "Panathinaikos"]); assert q == b, (a, q)
 print("bien", av)

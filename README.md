@@ -1,6 +1,6 @@
 # Tipster diario
 
-Panel web que compara cuotas de bet365.es y winamax.es, estima probabilidades y propone combinadas de cuota 2 a 4.
+Panel web de fútbol que compara cuotas de bet365.es y winamax.es, estima probabilidades y propone combinadas de cuota 2 a 4.
 Se actualiza solo con GitHub Actions: por la mañana y a las horas que `plan.py` elige cada día según los partidos y el cupo, y se sirve con GitHub Pages.
 
 - `diario.py` descarga los datos y calcula las apuestas. `validar.py` mide el acierto con los partidos ya jugados.
