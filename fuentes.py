@@ -1,4 +1,4 @@
-"""Descarga de datos: football-data.co.uk (estadísticas y Bet365 básico) y OddsPapi (bet365.es y winamax.es)."""
+"""Descarga de datos: football-data.co.uk (estadísticas y Bet365 básico) y OddsPapi (bet365.es, con Pinnacle de referencia)."""
 import csv, gzip, io, json, os, time, difflib, unicodedata, urllib.request, urllib.parse, urllib.error
 import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
@@ -123,7 +123,7 @@ def calendario():
 
 # ---------- OddsPapi ----------
 API = "https://api.oddspapi.io/v4/"
-CASAS = {"bet365": "bet365.es", "winamax": "winamax.es"}
+CASAS = {"bet365": "bet365.es"}
 REFERENCIA = "pinnacle+30"
 FUTBOL = 10   # en OddsPapi
 # torneo de OddsPapi: (división de football-data o None, nombre, importancia). Las cinco grandes se leen aparte, con Pinnacle.
@@ -253,8 +253,8 @@ class OddsPapi:
         return d
 
     def elige(self, fix, ahora):
-        """Las competiciones de hoy aparte de las cinco grandes ligas, por grupos de cinco: [(torneos, casas que se leen)].
-        Las importantes se leen en las dos casas; las demás, solo en Bet365, que cuesta la mitad. Entran tantas como dé el cupo de hoy."""
+        """Las competiciones de hoy aparte de las cinco grandes ligas, por grupos de cinco: [(torneos, consultas que cuesta)].
+        De las importantes se lee también Pinnacle, la referencia para saber si una cuota de Bet365 es buena; de las demás, solo Bet365. Entran tantas como dé el cupo de hoy."""
         fin = dt.datetime.combine((ahora - dt.timedelta(hours=6)).date() + dt.timedelta(days=1), dt.time(6), MADRID)
         ts, grandes = {}, False
         for f in fix:
@@ -272,7 +272,7 @@ class OddsPapi:
         orden = sorted(((t, x) for t, x in ts.items() if x[3]), key=nota, reverse=True)
         manana = sorted(((t, x) for t, x in ts.items() if not x[3] and x[2] >= 6), key=nota, reverse=True)
         # para la mañana se usan tres cuartas partes de lo que toca hoy; el resto es para releer antes de los mejores partidos
-        cupo = 0.75 * A.parte_de_hoy(self.quedan, ahora) - 1 - 3 * grandes
+        cupo = 0.75 * A.parte_de_hoy(self.quedan, ahora) - 1 - 2 * grandes
         sale = []
         if any(x[2] >= 6 for _, x in orden):
             g = (orden + manana)[:POR_CONSULTA]
@@ -309,13 +309,13 @@ class OddsPapi:
                 if f["sportId"] == FUTBOL:
                     guarda["nombres"].update({str(f[f"participant{n}Id"]): f.get(f"participant{n}Name") for n in (1, 2)})
             menores = self.elige(fix, ahora) if fix else [([[t, FUTBOL, *TORNEOS[t][:2]] for t in (7, 679, 34480, 54, 18)], 1)]   # sin calendario, lo de siempre
-            guarda["grupos"] = {gid_g: {"t": [[t, FUTBOL, *x[:2]] for t, x in GRANDES.items()], "n": 3}}
+            guarda["grupos"] = {gid_g: {"t": [[t, FUTBOL, *x[:2]] for t, x in GRANDES.items()], "n": 2}}
             guarda["grupos"] |= {",".join(str(t[0]) for t in g): {"t": g, "n": n} for g, n in menores}
             leer = set(guarda["grupos"])
             # las grandes, solo si juegan pronto o hace tres días que no se miran
             if fix and not any(f["tournamentId"] in GRANDES for f in fix) and guarda["grandes"] > (ahora - dt.timedelta(days=2, hours=20)).isoformat():
                 leer.discard(gid_g)
-        self.coste = {i: g["n"] for i, g in guarda["grupos"].items()}
+        self.coste = {i: min(g["n"], 2) for i, g in guarda["grupos"].items()}
         for gid in [i for i in guarda["grupos"] if i in leer]:
             for casa, slug in (*CASAS.items(), ("pinnacle", REFERENCIA))[:self.coste[gid]]:
                 if self.hechas >= self.quedan:
@@ -328,6 +328,7 @@ class OddsPapi:
                 if gid == gid_g:
                     guarda["grandes"] = ahora.isoformat()
                 guarda["casas"].setdefault(casa, {}).update({f["fixtureId"]: [ahora.isoformat(timespec="minutes"), f] for f in (fs if isinstance(fs, list) else [])})
+        guarda["casas"] = {c: fs for c, fs in guarda["casas"].items() if c in (*CASAS, "pinnacle")}
         for casa, fs in guarda["casas"].items():   # fuera lo ya jugado y lo leído hace más de cuatro días
             guarda["casas"][casa] = {i: x for i, x in fs.items() if x[1].get("startTime", "") > utc(ahora) and x[0] > (ahora - dt.timedelta(days=4)).isoformat()}
         with gzip.open(ruta + ".tmp", "wt", encoding="utf-8", compresslevel=3) as h:

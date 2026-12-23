@@ -1,6 +1,6 @@
 """Genera las apuestas del día. Uso: python3 -I diario.py [auto|todo|recalcula]  ->  web/datos.json y web/historial.json
 auto: mira el plan del día y no hace nada si no toca. todo: lee las cuotas. recalcula: usa las ya leídas, sin gastar cupo.
-Con la variable ODDSPAPI_KEY usa bet365.es y winamax.es; sin ella, solo Bet365 de football-data.co.uk."""
+Con la variable ODDSPAPI_KEY usa bet365.es; sin ella, solo Bet365 de football-data.co.uk."""
 import sys, os, json, math, itertools, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modelo as M, fuentes as F, contexto as X, plan as A
@@ -22,7 +22,7 @@ FAMILIAS = {"goles": "goles ambos correctscore exactscore oddeven firstgoal last
             "tarjetas": "tarjetas totals-red-cards bookings", "tiros": "tiros puerta paradas shotsongoal", "faltas": "faltas",
             "especiales": "penaltyawarded totals-own-goals totals-penalties-missed"}
 FAMILIAS = {m: f for f, ms in FAMILIAS.items() for m in ms.split()}
-RECOMIENDA = ("mercado", "mezcla", "aprox", "casa")
+RECOMIENDA = ("mercado", "mezcla", "casa")
 
 
 def familia(k):
@@ -55,13 +55,8 @@ def probabilidades(p, P):
             out[k] = (merc, "mercado")
         elif pm is not None:
             out[k] = (pm, "modelo")
-        elif len(p["cuotas"].get(k, {})) == 2:
-            # solo un lado de la apuesta, pero en las dos casas: se les supone el margen habitual (un 7 % a cuota 1,87).
-            # Pesa más la casa que lo ve menos probable: al elegir siempre la cuota alta, la media saldría optimista.
-            baja, alta = sorted(o ** -1.11 for o in p["cuotas"][k].values())
-            out[k] = (0.7 * baja + 0.3 * alta, "aprox")
         elif p["cuotas"].get(k):
-            # una sola casa y un solo lado: es su cuota menos el margen habitual, así que nunca saldrá con valor
+            # un solo lado de la apuesta: es su cuota menos el margen habitual (un 7 % a cuota 1,87), así que nunca saldrá con valor
             out[k] = (next(iter(p["cuotas"][k].values())) ** -1.11, "casa")
         else:
             out[k] = (None, "")
@@ -254,7 +249,7 @@ def main(modo="todo"):
                       "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {}, "leido": p.get("leido"), "menor": int(bool(p.get("menor"))), "imp": p.get("imp", 1),
                       "med": {s: [round(x, 2) for x in v] for s, v in p["med"].items()} if p["med"] else None,
                       "m": [[*k, round(pr, 4) if pr else None, org, p["cuotas"].get(k, {}).get("bet365"),
-                             p["cuotas"].get(k, {}).get("winamax"), int(es_firme(p, k) and org != "mezcla")]
+                             int(es_firme(p, k) and org != "mezcla")]
                             for k, (pr, org) in sorted(p["prob"].items(), key=lambda x: str(x[0]))
                             # fuera las líneas extremas, que nadie juega
                             if (0.05 < (pr or 0) < 0.95 if not p["cuotas"].get(k) else 1.1 <= max(p["cuotas"][k].values()) <= (6 if k[3] is not None else 26))

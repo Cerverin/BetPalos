@@ -24,7 +24,7 @@ def baja(url, **_):
     elif "/settlements" in url: r = {"markets": {"500": {"outcomes": {"500": {"players": {"77": {"result": "WIN"}}}}}}}
     else:
         slug = url.split("bookmaker=")[1].split("&")[0].replace("%2B", "+")
-        f = {"bet365.es": 1.0, "winamax.es": 1.03, "pinnacle+30": 1.04}[slug]
+        f = {"bet365.es": 1.0, "pinnacle+30": 1.04}[slug]
         r = [{"fixtureId": "a", "tournamentId": 8, "participant1Id": 1, "participant2Id": 2,
               "startTime": "2026-12-23T20:00:00.000Z", "bookmakerOdds": {slug: {"bookmakerIsActive": True, "markets": odds({
                   101: ([2.5 * f, 3.3 * f, 2.8 * f], "0", None), 200: ([1.9 * f, 1.85 * f], "0", None), 300: ([1.9, 1.9], "0", None),
@@ -42,15 +42,15 @@ FIX = [("a", 8, 10, "LaLiga", "Spain", H), ("b", 206, 10, "Championship", "Scotl
 av = []; hoy = dt.date(2026, 12, 23)
 EQ = {d: ["Betis", "Ath Madrid", "Ath Bilbao"] if d == "SP1" else [] for d in F.LIGAS}
 api = F.OddsPapi("K", hoy, av); ps, casas = api.partidos(EQ, "todo")
-assert [(set(map(int, g.split(","))), n) for g, n in api.coste.items()] == [(set(F.GRANDES), 3), ({206, 999}, 1)], api.coste   # solo fútbol, sin juveniles
-assert api.hechas == 1 + 3 + 1 + 1, api.hechas   # calendario, grandes, menores y catálogo de mercados
+assert [(set(map(int, g.split(","))), n) for g, n in api.coste.items()] == [(set(F.GRANDES), 2), ({206, 999}, 1)], api.coste   # solo fútbol, sin juveniles
+assert api.hechas == 1 + 2 + 1 + 1, api.hechas   # calendario, grandes, menores y catálogo de mercados
 api2 = F.OddsPapi("K", hoy, av); assert len(api2.partidos(EQ, [])[0]) == len(ps) and api2.hechas == 0   # recalcular no gasta
 p = ps[0]
 assert (p["local"], p["visit"], p["div"]) == ("Betis", "Ath Madrid", "SP1"), p
-assert p["hora"].hour == 21 and casas >= {"bet365", "winamax"}
+assert p["hora"].hour == 21 and casas == {"bet365", "pinnacle"}
 assert set(p["cuotas"]) == {("1x2", "", s, None) for s in "1X2"} | {(m, e, s, l) for m, e, l in (("corners", "", 9.5), ("puerta", "V", 3.5), ("j:shots", "Isco", 1.5)) for s in ("mas", "menos")} \
     | {("1x2@p1", "", s, None) for s in "1X2"} | {("handicap3", "", s, -1.0) for s in "1X2"} | {("corners@p2", "L", s, 4.5) for s in ("mas", "menos")}
-assert p["cuotas"]["corners", "", "mas", 9.5] == {"bet365": 1.9, "winamax": 1.9 * 1.03}
+assert p["cuotas"]["corners", "", "mas", 9.5] == {"bet365": 1.9}
 assert abs(sum(p["ref"]["1x2", "", s, None]["pinnacle"] for s in "1X2") - 1) < 1e-9
 p["prob"] = D.probabilidades(p, {})
 assert abs(sum(p["prob"]["doble", "", s, None][0] for s in ("1X", "12", "X2")) - 2) < 1e-9
