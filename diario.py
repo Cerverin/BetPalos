@@ -123,7 +123,7 @@ def boletos(partidos, hoy, ahora):
                         usos[i] = usos.get(i, 0) + 1
             if len(elegidas) >= POR_NIVEL:
                 break
-        for _, pr, o, c in sorted(elegidas, key=lambda x: -x[0]):
+        for _, pr, o, c in sorted(elegidas, key=lambda x: (-x[1], -x[0])):   # se enseñan de más a menos probable
             # valor según el mercado solo; si depende de las estadísticas o de una sola casa, está sin demostrar
             evm = math.prod(partidos[x[4]].get("solo_mercado", {}).get(x[5], x[1]) * x[2] for x in c) - 1
             firme = evm > 0 and all(es_firme(partidos[x[4]], x[5]) for x in c)
