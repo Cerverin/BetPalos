@@ -38,6 +38,7 @@ nav{display:flex;gap:4px;margin-left:auto}nav a{color:#fff;text-decoration:none;
 .filt{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0}.filt input{flex:1 1 220px}.filt select{flex:1 1 170px}
 input,select{min-height:44px;padding:8px 12px;border:1px solid var(--mut);border-radius:6px;background:var(--bg);font-size:16px}
 .dia{font:700 21px "Barlow Condensed",sans-serif;margin:26px 0 8px}
+details.liga{border-top:3px solid var(--ink);padding-bottom:10px}details.liga>summary{display:flex;align-items:center;gap:12px;min-height:58px;cursor:pointer;list-style:none}details.liga>summary h2{font-size:26px}details.liga>summary span{color:var(--mut);font-size:15px;margin-left:auto}details.liga>summary:after{content:'+';font:700 26px 'Barlow Condensed',sans-serif;width:20px;text-align:center}details.liga[open]>summary:after{content:'–'}.liga .dia{margin:8px 0 6px}
 details.p{border-top:1px solid var(--line)}details.p summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:58px 1fr auto;gap:10px;padding:13px 0;align-items:center}summary::-webkit-details-marker{display:none}
 details.p summary small{color:var(--mut);display:block;font-size:14px}.prev{display:flex;gap:6px;font-size:14px}.prev span{background:var(--soft);padding:4px 8px;border-radius:4px;white-space:nowrap}
 .tabs{display:flex;gap:6px;overflow-x:auto;padding:4px 0 10px}.tabs button{flex:none;padding:0 14px;background:var(--soft);font-weight:500}.tabs button.on{background:var(--grass);color:#fff}
@@ -102,7 +103,7 @@ const nom=([s,eq,sel,l],p)=>{const[b,per]=s.split('@'),x=peri(s,p),fin=x?' ('+x+
  case'highestscoringperiod':t=sel=='X'?'Empate a puntos entre cuartos':'Más puntos en el '+({'1ST':'1.er','2ND':'2.º','3RD':'3.er','4TH':'4.º'}[sel])+' cuarto';break;
  default:t=(TIT[b]||b)+': '+(lado(sel)||(sel=='X'?'empate':sel.startsWith('N')?'ninguno':sel.toLowerCase()))}
  return t+fin};
-let D,H=[],V=null,CX={},vivo={},sub={},db=null,bets=[],dbs='carga',C=[],casaC='bet365',abierta=false,importe=10,tab={},open=new Set(),q='',lig='',timer;
+let D,H=[],V=null,CX={},vivo={},sub={},db=null,bets=[],dbs='carga',C=[],casaC='bet365',abierta=false,importe=10,tab={},open=new Set(),q='',timer;
 try{importe=+localStorage.importe||10;casaC=localStorage.casa||casaC}catch{}
 const toast=(t,fn)=>{$('toast').innerHTML=E(t)+(fn?'<button>Deshacer</button>':'');$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,6000);if(fn)$('toast').lastChild.onclick=()=>{fn();$('toast').hidden=true}};
 const hh=p=>p.hora.slice(11,16),dia=p=>new Date(p.hora.slice(0,10)+'T12:00').toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'});
@@ -171,12 +172,18 @@ const tablas=()=>{const S=sels(),V=S.flatMap(x=>Object.keys(CASA).filter(c=>!F.c
 const historial=()=>{const c=H.filter(b=>b.estado!='pendiente'),g=c.reduce((a,b)=>a+(b.estado=='acertada'?b.cuota-1:-1),0);
  return`<p>${c.length?`${c.filter(b=>b.estado=='acertada').length} acertadas de ${c.length}. Con 1 € en cada una: ${g>0?'+':''}${EU(g)}.`:'Todavía no hay ninguna resuelta. Aquí se irán guardando todas, acertadas y falladas.'}</p>`+H.slice(-30).reverse().map(b=>`<div class="bet"><div><b>${E(b.nombre)}, ${CASA[b.casa]} a ${N(b.cuota)}</b><small>${E(b.dia.split('-').reverse().join('/'))}. ${b.patas.map(x=>E(nom(x.k,x))+' ('+E(x.local)+' – '+E(x.visit)+')').join('; ')}</small></div><span class="est ${b.estado}">${b.estado}</span></div>`).join('')};
 
-const partidos=()=>{const ls=[...new Set(D.partidos.map(p=>p.liga))];
- return`<section class="w sec"><h1>Partidos</h1><p>Toca una selección para añadirla a tu combinada. «Justa» es la cuota sin margen que corresponde a la probabilidad: solo interesa una cuota más alta que esa.</p>
- <div class="filt"><input id="q" type="search" placeholder="Buscar equipo" aria-label="Buscar equipo" value="${E(q)}"><select id="lig" aria-label="Competición"><option value="">Todas las competiciones</option>${ls.map(l=>`<option ${l==lig?'selected':''}>${E(l)}</option>`).join('')}</select></div><div id="lista"></div></section>`};
-const lista=()=>{let d='';$('lista').innerHTML=D.partidos.map((p,i)=>{if(lig&&p.liga!=lig||q&&!(p.local+' '+p.visit).toLowerCase().includes(q.toLowerCase()))return'';
- const x=dia(p),t=x!=d?`<div class="dia">${E(x[0].toUpperCase()+x.slice(1))}</div>`:'';d=x;const g=s=>p.m.find(m=>m[0]==(p.deporte=='futbol'?'1x2':'ganador')&&m[2]==s)?.[4];
- return t+`<details class="p" data-i="${i}" ${open.has(i)?'open':''}><summary><b>${hh(p)}</b><span><b>${E(p.local)} – ${E(p.visit)}</b><small>${E(p.liga)}</small></span><span class="prev">${['1','X','2'].filter(g).map(s=>`<span>${s} ${PC(g(s))}</span>`).join('')}</span></summary><div class="in">${open.has(i)?dentro(i):''}</div></details>`}).join('')||'<p class="note">Ningún partido coincide con la búsqueda.</p>'};
+// Primero el deporte y, dentro, cada competición de más a menos importante
+const ORDEN=['Champions League','LaLiga','Premier League','Copa del Rey','Europa League','Conference League','Nations League','Serie A','Bundesliga','Ligue 1','LaLiga 2','Liga ACB','Euroliga','NBA','NFL'];
+let depP='';const ligAb={};
+const deportes=()=>Object.keys(DEP).filter(k=>D.partidos.some(p=>p.deporte==k));
+const partidos=()=>{const ds=deportes();if(!ds.includes(depP))depP=ds[0]||'';
+ return`<section class="w sec"><h1>Partidos</h1><p>Elige deporte y competición. Al abrir un partido, toca una selección para añadirla a tu combinada. «Justa» es la cuota sin margen que corresponde a la probabilidad: solo interesa una cuota más alta que esa.</p>
+ <div class="tabs" id="deps" style="margin-top:20px">${ds.map(d=>`<button data-depp="${d}" class="${d==depP?'on':''}">${DEP[d]} (${D.partidos.filter(p=>p.deporte==d).length})</button>`).join('')}</div>
+ <div class="filt" style="margin-top:8px"><input id="q" type="search" placeholder="Buscar equipo en todos los deportes" aria-label="Buscar equipo" value="${E(q)}"></div><div id="lista"></div></section>`};
+const lista=()=>{const v=D.partidos.map((p,i)=>({p,i})).filter(({p})=>q?(p.local+' '+p.visit).toLowerCase().includes(q.toLowerCase()):p.deporte==depP),pos=l=>(ORDEN.indexOf(l)+99)%99,ls=[...new Set(v.map(({p})=>p.liga))].sort((a,b)=>pos(a)-pos(b));
+ $('lista').innerHTML=ls.map((l,n)=>{const g=v.filter(({p})=>p.liga==l);let d='';return`<details class="liga" data-liga="${E(l)}" ${q||(ligAb[l]??n==0)?'open':''}><summary><h2>${E(l)}</h2><span>${g.length} ${g.length==1?'partido':'partidos'}</span></summary>${g.map(({p,i})=>{
+ const x=dia(p),t=x!=d?`<div class="dia">${E(may(x))}</div>`:'';d=x;const pr=s=>p.m.find(m=>m[0]==(p.deporte=='futbol'?'1x2':'ganador')&&m[2]==s)?.[4];
+ return t+`<details class="p" data-i="${i}" ${open.has(i)?'open':''}><summary><b>${hh(p)}</b><span><b>${E(p.local)} – ${E(p.visit)}</b></span><span class="prev">${['1','X','2'].filter(pr).map(s=>`<span>${s} ${PC(pr(s))}</span>`).join('')}</span></summary><div class="in">${open.has(i)?dentro(i):''}</div></details>`}).join('')}</details>`}).join('')||'<p class="note">Ningún partido coincide con la búsqueda.</p>'};
 const fe=d=>d.slice(8,10)+'/'+d.slice(5,7);
 const equipo=(p,c,l)=>{const e=c[l]||{},n=l=='L'?p.local:p.visit,of=vivo[c.espn?.[1]]?.[l],x=e.xi,fut=p.deporte=='futbol',J=of?.once||x?.once,G={};J?.forEach(j=>(G[j[1]]??=[]).push(j));
  return`<div><h3>${E(n)}</h3>${J?`<p><b>${of?'Alineación oficial':fut?'Once probable':'Quinteto probable'}${(of||x).forma?' ('+E((of||x).forma)+')':''}</b></p>${fut?['Portero','Defensas','Medios','Delanteros'].map((t,k)=>G[k]?`<p class="li"><small>${t}</small>${G[k].map(j=>E(j[0])).join(', ')}</p>`:'').join(''):`<p>${J.map(j=>E(j[0])).join(', ')}</p>`}`:fut||p.liga=='NBA'?'<p class="note">No hay alineaciones recientes de este equipo.</p>':''}
@@ -233,13 +240,14 @@ $('main').addEventListener('click',async e=>{const t=e.target.closest('button,su
  if(t.id=='sube')return $('fcopia').click();
  if(t.id=='gbote'){const v=num($('bote').value);if(!v)return toast('Escribe tu bote en euros');if(!db)return toast('No se puede guardar ahora: abre la app con tu cuenta de Claude');try{document.activeElement?.blur();await db.doc('ajustes/bote').set({inicial:v});toast('Bote guardado')}catch{toast('No se ha podido guardar. Prueba otra vez')}return}
  if(t.dataset.i&&t.dataset.j){if(t.dataset.c&&!C.length)casaC=t.dataset.c;pon(+t.dataset.i,+t.dataset.j);return tablas()}
+ if(t.dataset.depp){depP=t.dataset.depp;q='';return pinta()}if(t.parentNode.dataset.liga&&!q){ligAb[t.parentNode.dataset.liga]=!t.parentNode.open;return}
  const d=t.closest('details.p');if(t.tagName=='SUMMARY'&&t.parentNode!=d)return;
  if(d){const i=+d.dataset.i,box=d.querySelector('.in');if(t.tagName=='SUMMARY'){if(d.open)open.delete(i);else{open.add(i);box.innerHTML=dentro(i);enVivo(i,box)}return}
   if(t.dataset.tab){tab[i]=t.dataset.tab;const s=box.querySelector('.tabs').scrollLeft;box.innerHTML=dentro(i);box.querySelector('.tabs').scrollLeft=s;return}
   if(t.dataset.j){pon(i,+t.dataset.j);box.querySelectorAll('[data-j]').forEach(b=>b.classList.toggle('sel',C.some(c=>c.i==i&&c.j==b.dataset.j)));return}}
  const bd=t.closest('[data-b]');if(bd&&db){const b=bets.find(x=>x.id==bd.dataset.b),ref=db.doc('apuestas/'+b.id);try{if(t.dataset.e)await ref.update({estado:t.dataset.e});else if('del'in t.dataset){const{id,...r}=b;await ref.delete();toast('Apuesta borrada',()=>ref.set(r).catch(()=>toast('No se ha podido recuperar')))}}catch{toast('No se ha podido guardar el cambio')}}});
 $('main').addEventListener('change',async e=>{if(e.target.id!='fcopia'||!e.target.files[0])return;try{db.carga(await e.target.files[0].text());toast('Copia cargada')}catch{toast('Ese archivo no es una copia de la app')}});
-$('main').addEventListener('input',e=>{const f={fdia:'dia',fdep:'dep',fcasa:'casa',fmer:'mer',fn:'n'}[e.target.id];if(f){F[f]=e.target.value;verS=verC=verK=10;return panel()}if(e.target.dataset.sub){const i=+e.target.dataset.sub,box=e.target.closest('.in');sub[i+tab[i]]=e.target.value;box.innerHTML=dentro(i);return}if(e.target.id=='q'){q=e.target.value;lista()}if(e.target.id=='lig'){lig=e.target.value;lista()}});
+$('main').addEventListener('input',e=>{const f={fdia:'dia',fdep:'dep',fcasa:'casa',fmer:'mer',fn:'n'}[e.target.id];if(f){F[f]=e.target.value;verS=verC=verK=10;return panel()}if(e.target.dataset.sub){const i=+e.target.dataset.sub,box=e.target.closest('.in');sub[i+tab[i]]=e.target.value;box.innerHTML=dentro(i);return}if(e.target.id=='q'){q=e.target.value;lista()}});
 const repinta=()=>{comb();if($('top'))tablas();document.querySelectorAll('details.p').forEach(d=>d.querySelectorAll('[data-j]').forEach(b=>b.classList.toggle('sel',C.some(c=>c.i==d.dataset.i&&c.j==b.dataset.j))))};
 $('comb').addEventListener('click',async e=>{const t=e.target.closest('button');if(!t)return;if(t.id=='cbar'){abierta=!abierta;return comb()}if(t.dataset.x){C.splice(+t.dataset.x,1);return repinta()}if(t.id=='vacia'){C=[];return repinta()}
  if(t.id=='guarda'){const r=calc();if(isNaN(r.o))return toast('Falta la cuota de alguna selección');if(!importe)return toast('Pon el importe');if(!db)return toast('No se puede guardar ahora: abre la app con tu cuenta de Claude');t.disabled=true;
