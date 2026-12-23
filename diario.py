@@ -7,7 +7,9 @@ import modelo as M, fuentes as F, contexto as X, plan as A
 
 CUOTA_MIN_PATA, CUOTA_MIN, CUOTA_MAX, DIAS = 1.19, 2.0, 4.0, 7
 MAX_PATAS, POR_NIVEL = 4, 10
-NIVELES = (("Prudente", 2, 2.5), ("Equilibrada", 2.5, 3.2), ("Arriesgada", 3.2, 4.0001))
+# nombre, cuota mínima y máxima, selecciones mínimas y máximas, y si cada selección tiene que ser muy probable
+NIVELES = (("Cuota 2", 2, 2.5, 1, 2, False), ("Cuotas pequeñas", 2, 4.0001, 3, 4, True), ("Cuota más alta", 2.5, 4.0001, 1, 4, False))
+SEGURA = (1.65, 0.6)   # muy probable: cuota máxima y probabilidad mínima de cada selección
 CASTIGO = 0.03   # cada selección de más suma error de estimación: tiene que compensarlo
 WEB = os.path.join(F.AQUI, "web")
 # Contra Bet365 el modelo no mejora al mercado en 1X2 y goles (ver validar.py): ahí manda el mercado.
@@ -72,10 +74,10 @@ def es_firme(p, k):
 
 
 def boletos(partidos, hoy, ahora):
-    """Al menos 10 opciones por nivel. Misma casa, un partido por selección, cuota total de 2 a 4.
+    """Al menos 10 opciones por grupo. Misma casa, un partido por selección, cuota total de 2 a 4.
     La web repite este mismo cálculo (función `genera`) cuando se filtra: si cambia aquí, cámbialo allí."""
     fin = dt.datetime.combine(hoy + dt.timedelta(days=1), dt.time(6), F.MADRID)   # lo de esta madrugada cuenta como hoy
-    cand = []
+    cand = {False: [], True: []}
     for casa in F.CASAS:
         patas = []
         for i, p in enumerate(partidos):
@@ -90,23 +92,30 @@ def boletos(partidos, hoy, ahora):
                             and pr * o < (1.15 if es_firme(p, k) else 1.10):
                         patas.append((pr * o, pr, o, casa, i, k))
         patas.sort(key=lambda x: -x[0])
-        mejores, porp, porf = [], {}, {}
-        for x in patas:
-            f, m = familia(x[5]), (x[4], *x[5][:2])   # m: el mismo mercado con otra línea
-            if porf.get(m, 0) < 2 and porp.get(x[4], 0) < 9 and porf.get(f, 0) < 6 and porf.get((f, x[4]), 0) < 3 and len(mejores) < 40:
-                porp[x[4]] = porp.get(x[4], 0) + 1; porf[f] = porf.get(f, 0) + 1
-                porf[m] = porf.get(m, 0) + 1
-                porf[f, x[4]] = porf.get((f, x[4]), 0) + 1; mejores.append(x)
-        for n in range(1, MAX_PATAS + 1):
-            for c in itertools.combinations(mejores, n):
-                o = math.prod(x[2] for x in c)
-                if CUOTA_MIN <= o <= CUOTA_MAX and len({x[4] for x in c}) == n:
-                    pr = math.prod(x[1] for x in c)
-                    cand.append((pr * o - CASTIGO * (n - 1), pr, o, c))
-    cand.sort(key=lambda x: -x[0])
+        for seguras in cand:
+            mejores, usos = [], {}
+            for x in patas:
+                f, m = familia(x[5]), (x[4], *x[5][:2])   # m: el mismo mercado con otra línea
+                if seguras and (x[2] > SEGURA[0] or x[1] < SEGURA[1]):
+                    continue
+                t = x[2] < 1.4   # las cuotas pequeñas y las demás se cuentan aparte, para que haya de las dos
+                topes = {m: 2, (t, x[4]): 9, (t, f): 6, (t, f, x[4]): 3, t: (28 if t else 8) if seguras else (12 if t else 18)}
+                if all(usos.get(k, 0) < n for k, n in topes.items()):
+                    mejores.append(x)
+                    for k in topes:
+                        usos[k] = usos.get(k, 0) + 1
+            for n in range(3 if seguras else 1, MAX_PATAS + 1):
+                for c in itertools.combinations(mejores, n):
+                    o = math.prod(x[2] for x in c)
+                    if CUOTA_MIN <= o <= CUOTA_MAX and len({x[4] for x in c}) == n:
+                        pr = math.prod(x[1] for x in c)
+                        # las de cuotas pequeñas van por probabilidad de acertarlas todas; el resto, por valor
+                        cand[seguras].append((pr if seguras else pr * o - CASTIGO * (n - 1), pr, o, c))
+    for x in cand.values():
+        x.sort(key=lambda x: -x[0])
     out = []
-    for nombre, lo, hi in NIVELES:
-        nivel = [x for x in cand if lo <= x[2] < hi]
+    for nombre, lo, hi, nmin, nmax, seguras in NIVELES:
+        nivel = [x for x in cand[seguras] if lo <= x[2] < hi and nmin <= len(x[3]) <= nmax]
         elegidas, usos = [], {}
         # variedad: ni una selección ni una familia de mercados se repite más de lo imprescindible para llegar a 10
         for tope, tfam in ((1, 2), (1, 3), (2, 4), (3, 6), (5, 10), (99, 99)):
@@ -254,7 +263,7 @@ def main(modo="todo"):
                                  and any(1.15 <= o <= 6 for o in p["cuotas"].get(k, {}).values()))]}
                      for p in partidos]})
     if not any(b["dia"] == hoy.isoformat() and b["fuente"] == fuente for b in hist):   # lo publicado por la mañana no se reescribe
-        # al historial va la primera de cada nivel: es la que la app recomienda
+        # al historial va la primera de cada grupo: es la que la app recomienda
         for b in [next(b for b in bs if b["nombre"] == n) for n in dict.fromkeys(b["nombre"] for b in bs)]:
             hist.append({"dia": hoy.isoformat(), "estado": "pendiente", "fuente": fuente,
                          **{k: b[k] for k in ("nombre", "casa", "cuota", "prob", "valor", "firme")},
