@@ -55,7 +55,7 @@ assert abs(sum(p["ref"]["1x2", "", s, None]["pinnacle"] for s in "1X2") - 1) < 1
 p["prob"] = D.probabilidades(p, {})
 assert abs(sum(p["prob"]["doble", "", s, None][0] for s in ("1X", "12", "X2")) - 2) < 1e-9
 bs = D.boletos([p], hoy, dt.datetime(2026, 12, 23, 12, tzinfo=F.MADRID))
-assert bs and all(2 <= b["cuota"] <= 4 and len(b["patas"]) == 1 and min(x["cuota"] for x in b["patas"]) >= 1.19 for b in bs)
+assert bs and all(len(b["patas"]) == 1 and (b["prob"] >= 0.7 and b["cuota"] >= 1.19 if b["nombre"] == "70 % o más" else 2 <= b["cuota"] <= 4) for b in bs)
 h = [{"estado": "pendiente", "cuota": 2, "patas": [{"id": "a", "ids": p["ids"]["j:shots", "Isco", "mas", 1.5], "hora": "2020", "div": "SP1", "k": ["j:shots", "Isco", "mas", 1.5],
      "dia": "2020-01-01", "local": "Betis", "visit": "Ath Madrid", "cuota": 2}]}]
 F.OddsPapi("K", hoy, av).resultados(h); D.liquida(h, {})
