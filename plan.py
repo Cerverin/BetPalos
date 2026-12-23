@@ -7,7 +7,7 @@ ANTES = dt.timedelta(minutes=75)
 ALCANCE = dt.timedelta(hours=3, minutes=30)   # partidos que se benefician de una lectura
 MINIMO = 3.0                                  # interés por consulta para que merezca la pena
 RESERVA = 6                                   # consultas del mes que no se tocan, para poder terminar una lectura
-LIGA = {"Champions League": 6, "LaLiga": 5, "Premier League": 5, "Copa del Rey": 4, "Europa League": 4, "Nations League": 4, "NFL": 3,
+LIGA = {"Champions League": 6, "LaLiga": 5, "Premier League": 5, "Copa del Rey": 4, "Europa League": 4, "Nations League": 4, "NFL": 3, "NCAA (bowls)": 1.5, "Eurocup": 1.5,
         "Serie A": 3, "Bundesliga": 3, "Ligue 1": 2.5, "Euroliga": 2.5, "Liga ACB": 2.5, "Conference League": 2.5, "NBA": 2}
 CLUBES = ("real madrid", "barcelona", "ath madrid", "atletico madrid", "liverpool", "arsenal", "man city", "man united", "manchester", "chelsea",
           "bayern", "dortmund", "psg", "paris sg", "paris saint germain", "inter", "milan", "juventus", "napoli", "tottenham")
@@ -16,7 +16,7 @@ SEMANA = (0.7, 1.1, 1.2, 1.0, 0.8, 1.7, 1.6)
 
 
 def interes(p):
-    v = LIGA.get(p["liga"], 1)
+    v = LIGA.get(p["liga"], 1) * (1.3 if p["deporte"] == "futbol" else 1)   # el fútbol, primero
     if p["deporte"] != "nfl":
         n = sum(any(f" {c} " in f" {F.llano(p[l])} " for c in CLUBES) for l in ("local", "visit"))
         v *= (1, 1.5, 2.2)[n]

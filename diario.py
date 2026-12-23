@@ -92,10 +92,12 @@ def boletos(partidos, hoy, ahora):
                         patas.append((pr * o, pr, o, casa, i, k))
         patas.sort(key=lambda x: -x[0])
         mejores, porp, porf = [], {}, {}
+        sitio = -(-40 // max(1, len({partidos[x[4]]["deporte"] for x in patas})))   # cada deporte tiene su hueco
         for x in patas:
+            d = partidos[x[4]]["deporte"]
             f, m = familia(x[5]), (x[4], *x[5][:2])   # m: el mismo mercado con otra línea
-            if porf.get(m, 0) < 2 and porp.get(x[4], 0) < 9 and porf.get(f, 0) < 6 and porf.get((f, x[4]), 0) < 3 and len(mejores) < 40:
-                porp[x[4]] = porp.get(x[4], 0) + 1; porf[f] = porf.get(f, 0) + 1
+            if porf.get(m, 0) < 2 and porp.get(x[4], 0) < 9 and porf.get((d, f), 0) < 6 and porf.get(d, 0) < sitio and porf.get((f, x[4]), 0) < 3 and len(mejores) < 40:
+                porp[x[4]] = porp.get(x[4], 0) + 1; porf[d, f] = porf.get((d, f), 0) + 1; porf[d] = porf.get(d, 0) + 1
                 porf[m] = porf.get(m, 0) + 1
                 porf[f, x[4]] = porf.get((f, x[4]), 0) + 1; mejores.append(x)
         for n in range(1, MAX_PATAS + 1):
@@ -109,6 +111,15 @@ def boletos(partidos, hoy, ahora):
     for nombre, lo, hi in NIVELES:
         nivel = [x for x in cand if lo <= x[2] < hi]
         elegidas, usos = [], {}
+        # primero, tres de fútbol y dos de cada otro deporte que se juegue hoy (sin repetir selección); luego, las mejores
+        deps = lambda x: {partidos[y[4]]["deporte"] for y in x[3]}
+        for d in sorted({e for x in nivel for e in deps(x)}):
+            for _ in range(3 if d == "futbol" else 2):
+                x = next((x for x in nivel if deps(x) == {d} and all((y[4], *y[5][:2]) not in usos for y in x[3])), None)
+                if x:
+                    elegidas.append(x)
+                    for i in (*[(y[4], *y[5][:2]) for y in x[3]], *{familia(y[5]) for y in x[3]}):
+                        usos[i] = usos.get(i, 0) + 1
         # variedad: ni una selección ni una familia de mercados se repite más de lo imprescindible para llegar a 10
         for tope, tfam in ((1, 2), (1, 3), (2, 4), (3, 6), (5, 10), (99, 99)):
             for x in nivel:
@@ -189,7 +200,7 @@ def main(modo="todo"):
                 api.resultados(hist)
             partidos, casas = api.partidos(eq, leer)
             leido = {g: dt.datetime.fromisoformat(t) for g, t in api.leido.items()}
-            if leer == "todo" or not estado:
+            if api.todo or not estado:
                 estado = {"dia": hoy.isoformat(), "plan": A.planifica(partidos, api.coste, leido, ahora, A.presupuesto(api.quedan - api.hechas, partidos, ahora))}
             # lo que ha fallado se intenta una vez más al cabo de una hora
             if leer and api.fallos and not estado.get("repetida") and api.quedan > api.hechas:
@@ -243,7 +254,7 @@ def main(modo="todo"):
         "plan": [{k: x[k] for k in ("hora", "por", "n")} for x in estado.get("plan", []) if not x.get("hecha")],
         "boletos": bs,
         "partidos": [{"liga": p["liga"], "div": p["div"], "deporte": p["deporte"], "hora": p["hora"].isoformat(timespec="minutes"),
-                      "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {}, "leido": p.get("leido"),
+                      "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {}, "leido": p.get("leido"), "menor": int(bool(p.get("menor"))),
                       "med": {s: [round(x, 2) for x in v] for s, v in p["med"].items()} if p["med"] else None,
                       "m": [[*k, round(pr, 4) if pr else None, org, p["cuotas"].get(k, {}).get("bet365"),
                              p["cuotas"].get(k, {}).get("winamax"), int(es_firme(p, k) and org != "mezcla")]

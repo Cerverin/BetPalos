@@ -309,12 +309,44 @@ def arbitro_en(titular, conocidos):
     return r[0] if len(r) == 1 else None
 
 
+# ---------- números de cada equipo ----------
+def cifras(ps, hoy):
+    """{equipo: números de esta temporada en su liga}, a favor y en contra: total y solo en casa ("c") o fuera ("f")."""
+    ini = dt.date(hoy.year - (hoy.month < 7), 7, 1)
+    ps = [p for p in ps if ini <= p["fecha"] < hoy]
+    eq = {}
+    for p in ps:
+        for i, l in enumerate(("local", "visit")):
+            eq.setdefault(p[l], []).append((i, p))
+    def bloque(xs):
+        n = len(xs)
+        if not n:
+            return None
+        g = [(p["goles"][i], p["goles"][1 - i]) for i, p in xs]
+        des = [float(p["raw"].get("HTHG") or 0) + float(p["raw"].get("HTAG") or 0) for _, p in xs]
+        pct = lambda f: round(100 * sum(map(f, g)) / n)
+        return {"n": n, "gep": [sum(a > b for a, b in g), sum(a == b for a, b in g), sum(a < b for a, b in g)],
+                "m": {s: [round(sum(p[s][i] for i, p in xs) / n, 2), round(sum(p[s][1 - i] for i, p in xs) / n, 2)] for s in M.STATS},
+                "p": [pct(lambda x: sum(x) > 1.5), pct(lambda x: sum(x) > 2.5), pct(lambda x: sum(x) > 3.5), pct(lambda x: min(x) > 0), pct(lambda x: x[1] == 0),
+                      pct(lambda x: x[0] == 0), round(100 * sum(d > 0 for d in des) / n)]}
+    tab = sorted(eq, key=lambda e: (-sum(3 * (p["goles"][i] > p["goles"][1 - i]) + (p["goles"][0] == p["goles"][1]) for i, p in eq[e]),
+                                    -sum(p["goles"][i] - p["goles"][1 - i] for i, p in eq[e]), -sum(p["goles"][i] for i, p in eq[e])))
+    return {e: {"pos": tab.index(e) + 1, "de": len(tab), "pts": sum(3 * (p["goles"][i] > p["goles"][1 - i]) + (p["goles"][0] == p["goles"][1]) for i, p in xs),
+                "t": bloque(xs), "c": bloque([x for x in xs if x[0] == 0]), "f": bloque([x for x in xs if x[0] == 1])} for e, xs in eq.items()}
+
+
+def duelos(ps, a, b):
+    """Partidos de liga entre los dos en las dos últimas temporadas."""
+    return [[p["fecha"].isoformat(), p["local"], p["visit"], *map(int, p["goles"]), int(sum(p["corners"])), int(sum(p["tarjetas"]))]
+            for p in reversed(ps) if {p["local"], p["visit"]} == {a, b}][:4]
+
+
 # ---------- todo junto ----------
 def reune(partidos, historico, hoy, avisos):
     """Pone p["arb"] (para el modelo) y devuelve {clave del partido: contexto}."""
     ahora = dt.datetime.now(F.MADRID)
     ps = [p for p in partidos if ahora - dt.timedelta(hours=3) < p["hora"] < ahora + dt.timedelta(days=DIAS)]
-    ps.sort(key=lambda p: (p["deporte"] == "futbol" and p["div"] not in GRANDES and bool(p["div"]), p["hora"]))
+    ps.sort(key=lambda p: (p.get("menor") or p["deporte"] == "futbol" and p["div"] not in GRANDES and bool(p["div"]), p["hora"]))
     eventos(ps, avisos)
     con = [p for p in ps if p["espn"]]
     eqs = {(p["espn"][0], t["id"]) for p in con for t in p["espn"][2:4]}
@@ -340,7 +372,14 @@ def reune(partidos, historico, hoy, avisos):
     if os.path.exists(ruta):
         with open(ruta, encoding="utf-8") as f:
             antes = json.load(f)["partidos"]
-    out = {}
+    cif, out = {}, {}
+    def numeros(nombre, div):
+        for d in [div] if div else [x for x in historico if historico[x]]:
+            if d not in cif:
+                cif[d] = cifras(historico[d], hoy)
+            e = nombre if nombre in cif[d] else None if div else F.empareja(nombre, cif[d])
+            if e:
+                return {**cif[d][e], "liga": F.LIGAS[d]}
     for i, p in enumerate(ps):
         c = {}; viejo = antes.get(clave(p), {})
         if i not in nots and viejo.get("not"):
@@ -361,6 +400,12 @@ def reune(partidos, historico, hoy, avisos):
                 c[lado] = {"xi": o, "bajas": (b + [x for x in aus if F.llano(x[0]).split()[-1] not in ya])[:14],
                            "ult": [[x["fecha"], x["rival"], int(x["casa"]), int(x["a"]), int(x["b"])] for x in u],
                            "desc": (p["hora"].date() - dt.date.fromisoformat(u[0]["fecha"])).days if u else None}
+        if p["deporte"] == "futbol" and not p.get("menor"):
+            n = {l: numeros(p[k], p["div"]) for l, k in (("L", "local"), ("V", "visit"))}
+            if any(n.values()):
+                c["num"] = n
+            if p["div"]:
+                c["h2h"] = duelos(historico[p["div"]], p["local"], p["visit"])
         t = tabla.get(p["div"])
         nombre, enlace = p.get("arbitro"), None
         if narb.get(i):

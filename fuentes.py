@@ -1,5 +1,5 @@
 """Descarga de datos: football-data.co.uk (estadísticas y Bet365 básico) y OddsPapi (bet365.es y winamax.es)."""
-import csv, io, json, os, time, difflib, unicodedata, urllib.request, urllib.parse, urllib.error
+import csv, gzip, io, json, os, time, difflib, unicodedata, urllib.request, urllib.parse, urllib.error
 import datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
@@ -121,22 +121,33 @@ def calendario():
 API = "https://api.oddspapi.io/v4/"
 CASAS = {"bet365": "bet365.es", "winamax": "winamax.es"}
 REFERENCIA = "pinnacle+30"
-# (deporte, división de football-data o None, categoría, nombres posibles). El orden es la prioridad.
-TORNEOS = [
-    [("Soccer", "SP1", "Spain", ["laliga"]), ("Soccer", "E0", "England", ["premier league"]),
-     ("Soccer", "I1", "Italy", ["serie a"]), ("Soccer", "D1", "Germany", ["bundesliga"]),
-     ("Soccer", "F1", "France", ["ligue 1"])],
-    [("Soccer", None, "", ["uefa champions league"]), ("Soccer", None, "", ["uefa europa league"]),
-     ("Soccer", None, "", ["uefa conference league", "uefa europa conference league"]),
-     ("Soccer", None, "", ["uefa nations league"]), ("Soccer", None, "Spain", ["copa del rey"])],
-    [("Basketball", None, "USA", ["nba"]), ("Basketball", None, "", ["euroleague"]),
-     ("Basketball", None, "Spain", ["liga acb", "acb", "liga endesa"]), ("American Football", None, "USA", ["nfl"])],
-]
-
-
-NOMBRE = {"nba": "NBA", "euroleague": "Euroliga", "liga acb": "Liga ACB", "nfl": "NFL", "uefa champions league": "Champions League",
-          "uefa europa league": "Europa League", "uefa conference league": "Conference League",
-          "uefa nations league": "Nations League", "copa del rey": "Copa del Rey"}
+DEPORTES = {10: "futbol", 11: "baloncesto", 14: "nfl"}
+# torneo de OddsPapi: (deporte, división de football-data o None, nombre, importancia). Las cinco grandes se leen aparte, con Pinnacle.
+GRANDES = {8: (10, "SP1", "LaLiga", 9), 17: (10, "E0", "Premier League", 9), 23: (10, "I1", "Serie A", 8), 35: (10, "D1", "Bundesliga", 8),
+           34: (10, "F1", "Ligue 1", 8)}
+TORNEOS = {
+    7: (10, None, "Champions League", 10), 679: (10, None, "Europa League", 8), 34480: (10, None, "Conference League", 7),
+    23755: (10, None, "Nations League", 8), 329: (10, None, "Copa del Rey", 8), 1: (10, None, "Eurocopa", 10), 851: (10, None, "Amistosos de selecciones", 4),
+    270: (10, None, "Copa África", 6), 213: (10, None, "Supercopa de España", 8), 19: (10, None, "FA Cup", 6), 21: (10, None, "Copa de la Liga inglesa", 6),
+    328: (10, None, "Copa de Italia", 6), 217: (10, None, "Copa de Alemania", 6), 335: (10, None, "Copa de Francia", 5),
+    54: (10, "SP2", "LaLiga 2", 6), 18: (10, "E1", "Championship", 5.5), 238: (10, "P1", "Liga Portugal", 5.5), 37: (10, "N1", "Eredivisie", 5.5),
+    53: (10, "I2", "Serie B", 5), 44: (10, "D2", "2. Bundesliga", 5), 182: (10, "F2", "Ligue 2", 4.8), 38: (10, "B1", "Liga belga", 5), 52: (10, "T1", "Süper Lig", 5),
+    185: (10, "G1", "Superliga griega", 4.5), 36: (10, "SC0", "Premiership escocesa", 4.5), 24: (10, "E2", "League One", 4.2), 25: (10, "E3", "League Two", 4),
+    206: (10, "SC1", "Championship escocesa", 3.6), 207: (10, "SC2", "League One escocesa", 3.4), 209: (10, "SC3", "League Two escocesa", 3.3),
+    96: (10, None, "Copa de Turquía", 3.2), 375: (10, None, "Copa de Grecia", 3.2), 336: (10, None, "Copa de Portugal", 3.5), 330: (10, None, "Copa de Países Bajos", 3.5),
+    34834: (10, None, "Primera Federación", 3.5), 242: (10, None, "MLS", 4), 955: (10, None, "Liga saudí", 3), 239: (10, None, "Liga Portugal 2", 3),
+    45: (10, None, "Bundesliga austriaca", 3), 215: (10, None, "Superliga suiza", 3), 39: (10, None, "Superliga danesa", 3), 202: (10, None, "Liga polaca", 3),
+    136: (10, None, "A-League", 2.8), 808: (10, None, "Liga egipcia", 2.5),
+    132: (11, None, "NBA", 8), 138: (11, None, "Euroliga", 8), 264: (11, None, "Liga ACB", 7.5), 141: (11, None, "Eurocup", 6), 14051: (11, None, "Champions de baloncesto", 5.5),
+    1514: (11, None, "Primera FEB", 4), 648: (11, None, "NCAA", 4.5), 262: (11, None, "Lega italiana", 4.5), 227: (11, None, "BBL alemana", 4.3), 156: (11, None, "LNB francesa", 4.3),
+    519: (11, None, "Liga turca", 4.2), 304: (11, None, "Liga griega", 4.2), 2388: (11, None, "FIBA Europe Cup", 4), 975: (11, None, "Liga lituana", 3.5),
+    31: (14, None, "NFL", 9), 27625: (14, None, "NCAA (bowls)", 6), 27653: (14, None, "NCAA", 5.5), 27627: (14, None, "NCAA FCS", 4), 42133: (14, None, "UFL", 5), 790: (14, None, "CFL", 5),
+    34498: (14, None, "Liga europea (ELF)", 4), 233: (14, None, "NFL pretemporada", 4),
+}
+# Sin tabla propia solo entran para que un deporte no se quede vacío. Fuera lo juvenil, amateur, femenino, simulado y los amistosos:
+# apenas tienen mercados y sus cuotas son las menos fiables.
+VETO = ("u17", "u18", "u19", "u20", "u21", "u23", "women", "amateur", "simulated", "srl", "friendl", "youth", "primavera", "reserve", "special", "juvenil", "espoirs", "feminina")
+POR_CONSULTA = 5   # torneos que caben en una petición
 
 
 def llano(s):
@@ -208,78 +219,105 @@ class OddsPapi:
             json.dump(d, h)
         return d
 
-    def torneos(self):
-        ids = {llano(s["sportName"]): s["sportId"] for s in self.catalogo("deportes", 90, "sports")}
-        grupos = []
-        for g in TORNEOS:
-            sale = []
-            for dep, div, cat, nombres in g:
-                sid = ids.get(llano(dep), {"Soccer": 10}.get(dep))
-                if sid is None:
-                    self.avisos.append(f"OddsPapi no tiene {dep}"); continue
-                ts = self.catalogo(f"torneos-{sid}", 30, "tournaments", sportId=sid)
-                t = [t for t in ts if llano(t["tournamentName"]) in nombres
-                     and (not cat or llano(t.get("categoryName")) == llano(cat))]
-                if not t:
-                    self.avisos.append(f"OddsPapi: no encuentro {nombres[0]}"); continue
-                sale.append((t[0]["tournamentId"], sid, div, dep, NOMBRE.get(nombres[0], nombres[0])))
-            grupos.append(sale)
-        return grupos
+    def elige(self, fix, ahora):
+        """Los torneos menores o internacionales de hoy: primero dos de fútbol y uno de cada otro deporte, y luego los mejores que quepan."""
+        fin = dt.datetime.combine((ahora - dt.timedelta(hours=6)).date() + dt.timedelta(days=1), dt.time(6), MADRID)
+        hoy, luego = {}, {}
+        for f in fix:
+            t, sid = f["tournamentId"], f["sportId"]
+            nom = llano(f"{f.get('tournamentName')} {f.get('categoryName')}")
+            if sid not in DEPORTES or t in GRANDES or t not in TORNEOS and any(v in nom for v in VETO):
+                continue
+            ini = dt.datetime.fromisoformat(f["startTime"].replace("Z", "+00:00"))
+            if ini > ahora + dt.timedelta(minutes=30):
+                x = (hoy if ini < fin else luego).setdefault(t, [sid, None, f"{f['tournamentName'].strip()} ({f['categoryName']})", 1.0, 0])
+                if t in TORNEOS:
+                    x[:4] = TORNEOS[t]
+                x[4] += 1
+        nota = lambda x: (x[1][3] + 1.5 * (x[1][0] == 10), min(x[1][4], 9))   # el fútbol tiene prioridad al repartir sitio
+        orden = sorted(hoy.items(), key=nota, reverse=True)
+        sale = []
+        for sid in DEPORTES:
+            suyos = [x for x in orden if x[1][0] == sid]
+            conocido = suyos[:1] if sid != 10 and suyos and suyos[0][1][3] > 1 else suyos[:2]   # de las desconocidas, dos: a veces una casa no la tiene
+            sale += conocido
+        # lo importante de mañana solo entra si sobra sitio
+        resto = [x for x in orden if x not in sale] + sorted(((t, x) for t, x in luego.items() if t not in hoy and x[3] >= 6), key=nota, reverse=True)
+        sale += resto[:max(0, POR_CONSULTA - len(sale))]
+        # otra petición si quedan fuera competiciones grandes de hoy o, cuando sobra cupo este mes, también las de mañana
+        mes = (ahora.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+        sobra = self.quedan / max(1, (mes.date() - ahora.date()).days) > 14
+        segunda = [x for x in resto if x not in sale and (x[1][3] >= 7 and x[0] in hoy or sobra and x[1][3] >= 5)][:POR_CONSULTA]
+        return [[[t, *x[:3]] for t, x in g] for g in (sale[:POR_CONSULTA], segunda) if g]
 
     def partidos(self, equipos, leer=()):
-        """equipos: {división: nombres}. leer: grupos de ligas que se piden ahora, o "todo" (los que tienen partidos cerca).
+        """equipos: {división: nombres}. leer: grupos de torneos que se piden ahora, o "todo" para elegirlos según los partidos de hoy.
         Lo demás sale de la última lectura guardada. Devuelve los partidos y las casas con cuotas."""
         out, casas_ok, ahora = {}, set(), dt.datetime.now(MADRID)
-        grupos = self.torneos()
-        plan = [(g, c) for g in grupos[:1] for c in (*CASAS.items(), ("pinnacle", REFERENCIA))]
-        plan += [(g, c) for g in grupos[1:] for c in CASAS.items()]
-        plan = [(g, ",".join(str(t[0]) for t in g), casa, slug) for g, (casa, slug) in plan if g]
-        self.coste, self.leido, self.fallos = {}, {}, set()
-        fichero = lambda gid, casa: os.path.join(CACHE, f"cuotas-{gid.replace(',', '-')}-{casa}.json")
-        guardado = {}
-        for g, gid, casa, slug in plan:
-            self.coste[gid] = self.coste.get(gid, 0) + 1
-            if os.path.exists(fichero(gid, casa)):
-                with open(fichero(gid, casa), encoding="utf-8") as h:
-                    guardado[gid, casa] = json.load(h)
-
-        def cerca(gid):
-            """¿Hay que leerlo esta mañana? Si su próximo partido está lejos se mira solo cada 3 días."""
-            xs = [v for (i, _), v in guardado.items() if i == gid]
-            if not xs or min(v["t"] for v in xs) < (ahora - dt.timedelta(days=2, hours=20)).isoformat():
-                return True
-            ya, lim = ahora.astimezone(dt.timezone.utc).isoformat()[:16], (ahora + dt.timedelta(hours=40)).astimezone(dt.timezone.utc).isoformat()[:16]
-            return any(ya < f.get("startTime", "")[:16] < lim for v in xs for f in v["d"])
-        pedir = {gid for _, gid, _, _ in plan if (cerca(gid) if leer == "todo" else gid in leer)}
-        for g, gid, casa, slug in plan:
-            # un grupo que no se ha leído nunca se pide siempre
-            if gid in pedir or (gid, casa) not in guardado:
+        utc = lambda t: t.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ruta = os.path.join(CACHE, "cuotas.json.gz")
+        self.fallos, self.todo = set(), leer == "todo"
+        guarda = {"casas": {}, "grupos": {}, "nombres": {}, "grandes": ""}
+        if os.path.exists(ruta):
+            with gzip.open(ruta, "rt", encoding="utf-8") as h:
+                guarda = json.load(h)
+        else:
+            self.todo = True
+        gid_g = ",".join(map(str, GRANDES))
+        if self.todo:
+            fix = []
+            try:
+                fix = self.pide("fixtures", **{"from": utc(ahora), "to": utc(ahora + dt.timedelta(hours=47)), "hasOdds": "true",
+                                               "bookmakers": ",".join(CASAS.values())})
+            except RuntimeError as e:
+                self.avisos.append(f"Calendario de cuotas: {e}")
+            for f in fix:
+                if f["sportId"] in DEPORTES:
+                    guarda["nombres"].update({str(f[f"participant{n}Id"]): f.get(f"participant{n}Name") for n in (1, 2)})
+            menores = self.elige(fix, ahora) if fix else [g["t"] for i, g in guarda["grupos"].items() if i != gid_g][:1] or \
+                [[[t, *TORNEOS[t][:3]] for t in (7, 132, 138, 31, 264)]]   # sin calendario, lo de siempre
+            guarda["grupos"] = {gid_g: {"t": [[t, *x[:3]] for t, x in GRANDES.items()], "n": 3}}
+            guarda["grupos"] |= {",".join(str(t[0]) for t in g): {"t": g, "n": 2} for g in menores}
+            leer = set(guarda["grupos"])
+            # las grandes, solo si juegan pronto o hace tres días que no se miran
+            if fix and not any(f["tournamentId"] in GRANDES for f in fix) and guarda["grandes"] > (ahora - dt.timedelta(days=2, hours=20)).isoformat():
+                leer.discard(gid_g)
+        self.coste = {i: g["n"] for i, g in guarda["grupos"].items()}
+        for gid in [i for i in guarda["grupos"] if i in leer]:
+            for casa, slug in (*CASAS.items(), ("pinnacle", REFERENCIA))[:self.coste[gid]]:
                 if self.hechas >= self.quedan:
-                    self.avisos.append("Cupo mensual de OddsPapi agotado: quedan las últimas cuotas leídas")
-                    self.fallos.add(gid)
-                else:
-                    time.sleep(1.1)
-                    try:
-                        fs = self.pide("odds-by-tournaments", bookmaker=slug, oddsFormat="decimal", tournamentIds=gid)
-                        guardado[gid, casa] = {"t": ahora.isoformat(timespec="minutes"), "d": fs if isinstance(fs, list) else []}
-                        with open(fichero(gid, casa), "w", encoding="utf-8") as h:
-                            json.dump(guardado[gid, casa], h, separators=(",", ":"))
-                    except RuntimeError as e:
-                        self.avisos.append(f"{slug}: {e}"); self.fallos.add(gid)
-            if (gid, casa) not in guardado:
-                continue
-            fs, t = guardado[gid, casa]["d"], guardado[gid, casa]["t"]
-            self.leido[gid] = min(t, self.leido.get(gid, t))
-            info = {t[0]: t for t in g}
-            for f in fs:
-                t0, t = guardado[gid, casa]["t"], info.get(f.get("tournamentId"))
+                    self.avisos.append("Cupo mensual de OddsPapi agotado: quedan las últimas cuotas leídas"); break
+                time.sleep(1.1)
+                try:
+                    fs = self.pide("odds-by-tournaments", bookmaker=slug, oddsFormat="decimal", tournamentIds=gid)
+                except RuntimeError as e:
+                    self.avisos.append(f"{slug}: {e}"); self.fallos.add(gid); continue
+                if gid == gid_g:
+                    guarda["grandes"] = ahora.isoformat()
+                guarda["casas"].setdefault(casa, {}).update({f["fixtureId"]: [ahora.isoformat(timespec="minutes"), f] for f in (fs if isinstance(fs, list) else [])})
+        for casa, fs in guarda["casas"].items():   # fuera lo ya jugado y lo leído hace más de cuatro días
+            guarda["casas"][casa] = {i: x for i, x in fs.items() if x[1].get("startTime", "") > utc(ahora) and x[0] > (ahora - dt.timedelta(days=4)).isoformat()}
+        with gzip.open(ruta + ".tmp", "wt", encoding="utf-8", compresslevel=3) as h:
+            json.dump(guarda, h, separators=(",", ":"))
+        os.replace(ruta + ".tmp", ruta)
+        info = {t: (t, *x[:3]) for t, x in {**TORNEOS, **GRANDES}.items()} | {t[0]: t for g in guarda["grupos"].values() for t in g["t"]}
+        grupo = {t[0]: i for i, g in guarda["grupos"].items() for t in g["t"]}
+        self.leido = {}
+        for casa, slug in (*CASAS.items(), ("pinnacle", REFERENCIA)):
+            for t0, f in guarda["casas"].get(casa, {}).values():
+                gid = grupo.get(f["tournamentId"])
+                if gid:
+                    self.leido[gid] = max(t0, self.leido.get(gid, t0))
+                t = info.get(f.get("tournamentId"))
                 bk = (f.get("bookmakerOdds") or {}).get(slug)
                 if not t or not bk or bk.get("suspended") or bk.get("bookmakerIsActive") is False:
                     continue
                 p = out.get(f["fixtureId"])
                 if not p:
-                    eqs = self.catalogo(f"equipos-{t[1]}", 30, "participants", sportId=t[1])
-                    l, v = (f.get(f"participant{n}Name") or eqs.get(str(f[f"participant{n}Id"])) for n in (1, 2))
+                    l, v = (f.get(f"participant{n}Name") or guarda["nombres"].get(str(f[f"participant{n}Id"])) for n in (1, 2))
+                    if not l or not v:
+                        eqs = self.catalogo(f"equipos-{t[1]}", 30, "participants", sportId=t[1])
+                        l, v = (eqs.get(str(f[f"participant{n}Id"])) for n in (1, 2))
                     if not l or not v:
                         self.avisos.append("Un partido se queda fuera: OddsPapi no da el nombre de los equipos"); continue
                     div = t[2]
@@ -290,8 +328,8 @@ class OddsPapi:
                         else:
                             self.avisos.append(f"Sin estadísticas para {l} - {v}"); div = None
                     p = out[f["fixtureId"]] = {
-                        "div": div, "liga": LIGAS.get(t[2]) or t[4], "id": f["fixtureId"], "ids": {}, "gid": gid, "leido": t0,
-                        "deporte": {"Soccer": "futbol", "Basketball": "baloncesto"}.get(t[3], "nfl"),
+                        "div": div, "liga": t[3], "id": f["fixtureId"], "ids": {}, "gid": gid, "leido": t0, "menor": not div and {**TORNEOS, **GRANDES}.get(t[0], (0, 0, 0, 0))[3] < 7,
+                        "deporte": DEPORTES[t[1]],
                         "hora": dt.datetime.fromisoformat(f["startTime"].replace("Z", "+00:00")).astimezone(MADRID),
                         "local": l, "visit": v, "cuotas": {}, "ref": {}}
                 self.lee_mercados(p, casa, bk.get("markets") or {}, t[1])
