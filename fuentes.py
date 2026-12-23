@@ -370,16 +370,12 @@ class OddsPapi:
                 casas_ok.add(casa)
         return list(out.values()), casas_ok
 
-    def resultados(self, hist, maximo=2):
-        """Resuelve lo que no está en football-data.co.uk (jugadores, copas y ligas sin estadísticas). Una petición por partido."""
-        limite = (dt.datetime.now(MADRID) - dt.timedelta(hours=5)).isoformat()
+    def resultados(self, selecciones, maximo):
+        """Resuelve lo que no se sabe por otras fuentes. Una petición por partido, empezando por los que tienen más selecciones."""
         pend = {}
-        for b in hist:
-            if b["estado"] == "pendiente":
-                for x in b["patas"]:
-                    if "ok" not in x and x.get("ids") and x["hora"] < limite and not (x["div"] and M.sabe(x["k"])):
-                        pend.setdefault(x["id"], []).append(x)
-        for fid, xs in list(pend.items())[:maximo]:
+        for x in selecciones:
+            pend.setdefault(x["id"], []).append(x)
+        for fid, xs in sorted(pend.items(), key=lambda y: -len(y[1]))[:maximo]:
             if self.hechas >= self.quedan:
                 break
             time.sleep(2.1)

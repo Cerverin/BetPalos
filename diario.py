@@ -1,9 +1,9 @@
-"""Genera las apuestas del día. Uso: python3 -I diario.py [auto|todo|recalcula]  ->  web/datos.json y web/historial.json
+"""Genera las apuestas del día. Uso: python3 -I diario.py [auto|todo|recalcula]  ->  web/datos.json, web/registro-*.json y web/aciertos.json
 auto: mira el plan del día y no hace nada si no toca. todo: lee las cuotas. recalcula: usa las ya leídas, sin gastar cupo.
 Con la variable ODDSPAPI_KEY usa bet365.es; sin ella, solo Bet365 de football-data.co.uk."""
 import sys, os, json, math, itertools, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import modelo as M, fuentes as F, contexto as X, plan as A
+import modelo as M, fuentes as F, contexto as X, plan as A, registro as R
 
 CUOTA_MAX, DIAS, POR_GRUPO = 4.0, 7, 30
 # Cómo se buscan las apuestas: cuota y probabilidad mínimas de cada selección, cuántas se juntan, cuota y probabilidad mínimas del total,
@@ -141,26 +141,6 @@ def boletos(partidos, hoy, ahora):
     return out
 
 
-def liquida(hist, historico):
-    """Marca como acertadas o falladas las apuestas de días anteriores con los resultados oficiales."""
-    res = {(d, p["fecha"].isoformat(), p["local"], p["visit"]): p for d, ps in historico.items() for p in ps}
-    for b in hist:
-        if b["estado"] != "pendiente":
-            continue
-        for x in b["patas"]:
-            r = res.get((x["div"], x["dia"], x["local"], x["visit"]))
-            if "ok" not in x and r and not x["k"][0].startswith("j:"):
-                v = M.acierto(tuple(x["k"]), r)
-                if v is not None:
-                    x["ok"] = bool(v)
-                    if v == "nula":
-                        x["nula"] = True
-        ok = [x.get("ok") for x in b["patas"]]
-        if any(x.get("nula") for x in b["patas"]):   # una selección anulada cuenta a cuota 1
-            b["cuota"] = round(math.prod(1 if x.get("nula") else x["cuota"] for x in b["patas"]), 2)
-        b["estado"] = "fallada" if False in ok else "acertada" if all(ok) else "pendiente"
-
-
 def escribe(nombre, d):
     os.makedirs(WEB, exist_ok=True)
     ruta = os.path.join(WEB, nombre)
@@ -184,18 +164,14 @@ def main(modo="todo"):
     historico = F.historico(hoy, avisos)
     partidos, casas = [], set()
     clave = os.environ.get("ODDSPAPI_KEY", "").strip()
-    ruta = os.path.join(WEB, "historial.json")
-    hist = []
-    if os.path.exists(ruta):
-        with open(ruta, encoding="utf-8") as f:
-            hist = json.load(f)
+    reg, api, sobra = R.carga(WEB), None, 0
     if clave:
         try:
             eq = {d: {t for p in ps if (hoy - p["fecha"]).days < 200 for t in (p["local"], p["visit"])}
                   for d, ps in historico.items()}
             api = F.OddsPapi(clave, hoy, avisos)
-            if leer == "todo":
-                api.resultados(hist)
+            if leer == "todo":   # hasta una cuarta parte de lo que toca hoy va a comprobar resultados que no están en otro sitio
+                sobra = max(2, int(A.parte_de_hoy(api.quedan, ahora) / 4))
             partidos, casas = api.partidos(eq, leer)
             leido = {g: dt.datetime.fromisoformat(t) for g, t in api.leido.items()}
             if api.todo or not estado:
@@ -263,16 +239,11 @@ def main(modo="todo"):
                             and (not k[0].startswith("j:") or p["hora"] < ahora + dt.timedelta(days=4)
                                  and any(1.15 <= o <= 6 for o in p["cuotas"].get(k, {}).values()))]}
                      for p in partidos]})
-    if not any(b["dia"] == hoy.isoformat() and b["fuente"] == fuente for b in hist):   # lo publicado por la mañana no se reescribe
-        # al historial va la primera de cada grupo: es la que la app recomienda
-        for b in [next(b for b in bs if b["nombre"] == n) for n in dict.fromkeys(b["nombre"] for b in bs)]:
-            hist.append({"dia": hoy.isoformat(), "estado": "pendiente", "fuente": fuente,
-                         **{k: b[k] for k in ("nombre", "casa", "cuota", "prob", "valor", "firme")},
-                         "patas": [{**x, "div": partidos[x["partido"]]["div"], "dia": partidos[x["partido"]]["hora"].date().isoformat(),
-                                    "hora": partidos[x["partido"]]["hora"].isoformat(), "id": partidos[x["partido"]].get("id"),
-                                    "ids": partidos[x["partido"]].get("ids", {}).get(tuple(x["k"])), "local": partidos[x["partido"]]["local"], "visit": partidos[x["partido"]]["visit"]} for x in b["patas"]]})
-    liquida(hist, historico)
-    escribe("historial.json", hist)
+    R.anota(reg, bs, partidos, ahora)
+    R.resuelve(reg, historico, ahora, avisos, api, sobra)
+    for mes, m in reg.items():
+        escribe(f"registro-{mes}.json", m)
+    escribe("aciertos.json", R.estadisticas(reg, familia, [g[0] for g in GRUPOS]))
     print(len(partidos), "partidos,", len(bs), "apuestas, fuente", fuente); print("\n".join(avisos))
     return True
 

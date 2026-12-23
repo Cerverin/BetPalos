@@ -56,10 +56,9 @@ p["prob"] = D.probabilidades(p, {})
 assert abs(sum(p["prob"]["doble", "", s, None][0] for s in ("1X", "12", "X2")) - 2) < 1e-9
 bs = D.boletos([p], hoy, dt.datetime(2026, 12, 23, 12, tzinfo=F.MADRID))
 assert bs and all(len(b["patas"]) == 1 and (b["prob"] >= 0.7 and b["cuota"] >= 1.19 if b["nombre"] == "70 % o más" else 2 <= b["cuota"] <= 4) for b in bs)
-h = [{"estado": "pendiente", "cuota": 2, "patas": [{"id": "a", "ids": p["ids"]["j:shots", "Isco", "mas", 1.5], "hora": "2020", "div": "SP1", "k": ["j:shots", "Isco", "mas", 1.5],
-     "dia": "2020-01-01", "local": "Betis", "visit": "Ath Madrid", "cuota": 2}]}]
-F.OddsPapi("K", hoy, av).resultados(h); D.liquida(h, {})
-assert h[0]["estado"] == "acertada", h
+x = {"id": "a", "ids": p["ids"]["j:shots", "Isco", "mas", 1.5]}
+F.OddsPapi("K", hoy, av).resultados([x], 1)
+assert x["ok"] is True, x
 E = ["Man United", "Man City", "Sheffield United", "Sheffield Weds", "Nott'm Forest", "Brighton", "West Ham", "Real Madrid", "Ath Madrid", "Sociedad"]
 for a, b in {"Manchester United": "Man United", "Manchester City": "Man City", "Brighton & Hove Albion": "Brighton", "Nottingham Forest": "Nott'm Forest",
              "West Ham United": "West Ham", "Real Madrid": "Real Madrid", "Atlético Madrid": "Ath Madrid", "Real Sociedad": "Sociedad", "Real Oviedo": None}.items():
