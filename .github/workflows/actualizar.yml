@@ -1,8 +1,14 @@
 name: Actualizar apuestas
 on:
   schedule:
-    - cron: "7,37 6-22 * * *"   # pasa cada media hora, pero solo actualiza a las horas que decide plan.py
+    - cron: "12,32,52 6-22 * * *"   # pasa cada veinte minutos (GitHub se salta algunas), pero solo actualiza a las horas que decide plan.py
   workflow_dispatch:
+    inputs:
+      modo:
+        description: auto (solo si toca), recalcula (sin gastar consultas) o todo (lee las cuotas)
+        type: choice
+        options: [auto, recalcula, todo]
+        default: auto
   push:
     branches: [main]
     paths: ["*.py", "calendario.csv", "web/index.html", "independiente/**", ".github/workflows/**"]
@@ -33,7 +39,7 @@ jobs:
         env:
           ODDSPAPI_KEY: ${{ secrets.ODDSPAPI_KEY }}
           # un cambio en el código recalcula con las cuotas ya leídas, sin gastar el cupo mensual de OddsPapi
-          MODO: ${{ github.event_name == 'schedule' && 'auto' || github.event_name == 'push' && 'recalcula' || 'todo' }}
+          MODO: ${{ github.event_name == 'schedule' && 'auto' || github.event_name == 'push' && 'recalcula' || inputs.modo }}
         run: python3 -I diario.py "$MODO"
       - if: steps.calcula.outputs.hecho == '1'
         run: python3 -I validar.py
