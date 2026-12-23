@@ -32,7 +32,13 @@ jobs:
       - name: Calcular las apuestas
         env:
           ODDSPAPI_KEY: ${{ secrets.ODDSPAPI_KEY }}
-        run: python3 -I diario.py && python3 -I validar.py
+        # Un cambio en la página reutiliza las cuotas de hoy, para no gastar el cupo mensual de OddsPapi
+        run: |
+          if [ "${{ github.event_name }}" = push ] && grep -q "\"dia\":\"$(TZ=Europe/Madrid date +%F)\"" cache/datos.json; then
+            cp cache/datos.json web/datos.json
+          else
+            python3 -I diario.py && python3 -I validar.py && cp web/datos.json cache/datos.json
+          fi
       - name: Guardar el historial
         run: |
           git config user.name "github-actions[bot]"
