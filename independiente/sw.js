@@ -1,5 +1,5 @@
 // Primero la red; sin conexión, lo último que se vio.
-const C = 'tipster-1';
+const C = 'palosbet-1';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
@@ -9,7 +9,8 @@ self.addEventListener('fetch', e => {
     try {
       const r = await fetch(e.request);
       if (r.ok) c.put(e.request, r.clone());
-      return r;
+      // Si la página ya no existe (cambio de dirección), sigue saliendo la última guardada
+      return r.status === 404 && await c.match(e.request, { ignoreSearch: true }) || r;
     } catch (err) {
       const r = await c.match(e.request, { ignoreSearch: true });
       if (r) return r;

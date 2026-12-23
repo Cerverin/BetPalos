@@ -137,7 +137,7 @@ TORNEOS = {
     54: ("SP2", "LaLiga 2", 6), 18: ("E1", "Championship", 5.5), 238: ("P1", "Liga Portugal", 5.5), 37: ("N1", "Eredivisie", 5.5),
     53: ("I2", "Serie B", 5), 44: ("D2", "2. Bundesliga", 5), 182: ("F2", "Ligue 2", 4.8), 38: ("B1", "Liga belga", 5), 52: ("T1", "Süper Lig", 5),
     185: ("G1", "Superliga griega", 4.5), 36: ("SC0", "Premiership escocesa", 4.5), 24: ("E2", "League One", 4.2), 25: ("E3", "League Two", 4),
-    206: ("SC1", "Championship escocesa", 3.6), 207: ("SC2", "League One escocesa", 3.4), 209: ("SC3", "League Two escocesa", 3.3),
+    206: ("SC1", "Championship escocesa", 3.6), 207: ("SC2", "League One escocesa", 2.8), 209: ("SC3", "League Two escocesa", 2.6),
     2296: (None, "Supercopa de Arabia", 5), 370: (None, "Copa de Israel", 2), 971: (None, "Liga de Emiratos", 2.5), 937: (None, "Liga marroquí", 2.5),
     358: (None, "Liga sudafricana", 2.5), 196: (None, "J1 League", 3.5), 183: (None, "Ligue 3", 2.8), 491: (None, "3. Liga", 3.2), 173: (None, "National League", 2.8),
     98: (None, "1. Lig turca", 2.5), 170: (None, "Liga croata", 2.8), 172: (None, "Liga checa", 2.8), 152: (None, "Liga rumana", 2.8), 218: (None, "Liga ucraniana", 2.5),
