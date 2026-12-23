@@ -2,7 +2,7 @@
 Con la variable ODDSPAPI_KEY usa bet365.es y winamax.es; sin ella, solo Bet365 de football-data.co.uk."""
 import sys, os, json, math, itertools, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import modelo as M, fuentes as F
+import modelo as M, fuentes as F, contexto as X
 
 CUOTA_MIN_PATA, CUOTA_MIN, CUOTA_MAX, DIAS = 1.19, 2.0, 4.0, 7
 MAX_PATAS, POR_NIVEL = 4, 10
@@ -12,6 +12,22 @@ WEB = os.path.join(F.AQUI, "web")
 # Contra Bet365 el modelo no mejora al mercado en 1X2 y goles (ver validar.py): ahí manda el mercado.
 PESO_MODELO = {"1x2": 0, "doble": 0, "ambos": 0, "goles": 0}
 PESO_RESTO = 0.35
+# Familias de mercados: sirven para que cada nivel tenga variedad. La web tiene la misma tabla (`FAM`).
+FAMILIAS = {"goles": "goles puntos ambos correctscore exactscore oddeven firstgoal lastgoal highestscoringh highestscoringperiod toscore "
+                     "toscoreinbh cleansheet bothscoreinallperiods scoreinallperiods scorelessquarter racetopoints firstscore",
+            "handicap": "handicap handicap3", "corners": "corners firstcorner lastcorner racetocorners",
+            "tarjetas": "tarjetas totals-red-cards bookings", "tiros": "tiros puerta paradas shotsongoal", "faltas": "faltas",
+            "especiales": "penaltyawarded totals-own-goals totals-penalties-missed overtime safety twopointconversion firstdrivescore "
+                          "totals-touchdowns totals-fieldgoals totals-sacks"}
+FAMILIAS = {m: f for f, ms in FAMILIAS.items() for m in ms.split()}
+RECOMIENDA = ("mercado", "mezcla", "aprox", "casa")
+
+
+def familia(k):
+    m = k[0].split("@")[0]
+    if m.startswith("j:"):
+        return "jugadores"
+    return FAMILIAS.get(m) or FAMILIAS.get(m.split("-")[-1]) or "resultado"
 
 
 def probabilidades(p, P):
@@ -30,7 +46,7 @@ def probabilidades(p, P):
         pm = P.get(k)
         merc = r.get("pinnacle") or r.get("media") or (sum(r.values()) / len(r) if r else None)
         if merc and pm is not None:
-            w = PESO_MODELO.get(k[0], PESO_RESTO)
+            w = PESO_MODELO.get(k[0].split("@")[0], PESO_RESTO)
             out[k] = (w * pm + (1 - w) * merc, "mezcla" if w else "mercado")
             p.setdefault("solo_mercado", {})[k] = merc
         elif merc:
@@ -42,6 +58,9 @@ def probabilidades(p, P):
             # Pesa más la casa que lo ve menos probable: al elegir siempre la cuota alta, la media saldría optimista.
             baja, alta = sorted(o ** -1.11 for o in p["cuotas"][k].values())
             out[k] = (0.7 * baja + 0.3 * alta, "aprox")
+        elif p["cuotas"].get(k):
+            # una sola casa y un solo lado: es su cuota menos el margen habitual, así que nunca saldrá con valor
+            out[k] = (next(iter(p["cuotas"][k].values())) ** -1.11, "casa")
         else:
             out[k] = (None, "")
     return out
@@ -61,17 +80,23 @@ def boletos(partidos, hoy, ahora):
         patas = []
         for i, p in enumerate(partidos):
             if ahora < p["hora"] < fin:
+                j = p.get("jug", {}); fuera = {*j.get("no", ()), *j.get("banca", ())}   # de baja, o suplente probable
                 for k, (pr, org) in p["prob"].items():
+                    if k[0].startswith("j:") and k[1] in fuera:
+                        continue
                     o = p["cuotas"].get(k, {}).get(casa)
                     # sin referencia del mercado, o con un valor imposible, no se recomienda
-                    if o and pr and org in ("mercado", "mezcla", "aprox") and CUOTA_MIN_PATA <= o <= CUOTA_MAX \
+                    if o and pr and org in RECOMIENDA and CUOTA_MIN_PATA <= o <= CUOTA_MAX \
                             and pr * o < (1.15 if es_firme(p, k) else 1.10):
                         patas.append((pr * o, pr, o, casa, i, k))
         patas.sort(key=lambda x: -x[0])
-        mejores, porp = [], {}
+        mejores, porp, porf = [], {}, {}
         for x in patas:
-            if porp.get(x[4], 0) < 5 and len(mejores) < 36:
-                porp[x[4]] = porp.get(x[4], 0) + 1; mejores.append(x)
+            f, m = familia(x[5]), (x[4], *x[5][:2])   # m: el mismo mercado con otra línea
+            if porf.get(m, 0) < 2 and porp.get(x[4], 0) < 9 and porf.get(f, 0) < 6 and porf.get((f, x[4]), 0) < 3 and len(mejores) < 40:
+                porp[x[4]] = porp.get(x[4], 0) + 1; porf[f] = porf.get(f, 0) + 1
+                porf[m] = porf.get(m, 0) + 1
+                porf[f, x[4]] = porf.get((f, x[4]), 0) + 1; mejores.append(x)
         for n in range(1, MAX_PATAS + 1):
             for c in itertools.combinations(mejores, n):
                 o = math.prod(x[2] for x in c)
@@ -83,13 +108,14 @@ def boletos(partidos, hoy, ahora):
     for nombre, lo, hi in NIVELES:
         nivel = [x for x in cand if lo <= x[2] < hi]
         elegidas, usos = [], {}
-        # variedad: una selección se repite solo lo imprescindible para llegar a 10
-        for tope in (1, 2, 3, 5, 99):
+        # variedad: ni una selección ni una familia de mercados se repite más de lo imprescindible para llegar a 10
+        for tope, tfam in ((1, 2), (1, 3), (2, 4), (3, 6), (5, 10), (99, 99)):
             for x in nivel:
-                ids = [(y[4], y[5]) for y in x[3]]
-                if len(elegidas) < POR_NIVEL and x not in elegidas and all(usos.get(i, 0) < tope for i in ids):
+                ids = [(y[4], *y[5][:2]) for y in x[3]]; fs = {familia(y[5]) for y in x[3]}
+                if len(elegidas) < POR_NIVEL and x not in elegidas and all(usos.get(i, 0) < tope for i in ids) \
+                        and all(usos.get(f, 0) < tfam for f in fs):
                     elegidas.append(x)
-                    for i in ids:
+                    for i in (*ids, *fs):
                         usos[i] = usos.get(i, 0) + 1
             if len(elegidas) >= POR_NIVEL:
                 break
@@ -114,7 +140,11 @@ def liquida(hist, historico):
         for x in b["patas"]:
             r = res.get((x["div"], x["dia"], x["local"], x["visit"]))
             if "ok" not in x and r and not x["k"][0].startswith("j:"):
-                x["ok"] = M.acierto(tuple(x["k"]), r)
+                v = M.acierto(tuple(x["k"]), r)
+                if v is not None:
+                    x["ok"] = bool(v)
+                    if v == "nula":
+                        x["nula"] = True
         ok = [x.get("ok") for x in b["patas"]]
         if any(x.get("nula") for x in b["patas"]):   # una selección anulada cuenta a cuota 1
             b["cuota"] = round(math.prod(1 if x.get("nula") else x["cuota"] for x in b["patas"]), 2)
@@ -166,6 +196,13 @@ def main():
                         q["ref"].setdefault(kk, {})["media"] = r["media"]
     partidos = [p for p in partidos if ahora < p["hora"] < ahora + dt.timedelta(days=DIAS)]
     partidos.sort(key=lambda p: (p["hora"], list(F.LIGAS).index(p["div"]) if p["div"] else 99))
+    try:
+        ctx = X.reune(partidos, historico, hoy, avisos)
+        for p in partidos:
+            p["jug"] = X.jugadores(p, ctx["partidos"].get(X.clave(p), {}))
+        escribe("contexto.json", ctx)
+    except Exception as e:   # son datos de apoyo: si fallan, las apuestas salen igual
+        avisos.append(f"Contexto: {type(e).__name__} {e}")
     mods = {}
     for p in partidos:
         P, p["med"] = {}, None
@@ -173,23 +210,23 @@ def main():
         if d:
             mod = mods.get(d) or mods.setdefault(d, M.Modelo(historico[d], hoy))
             if min(mod.n[p["local"]], mod.n[p["visit"]]) >= 5:
-                P, p["med"] = M.mercados(mod, p["local"], p["visit"], p["cuotas"])
+                P, p["med"] = M.mercados(mod, p["local"], p["visit"], p["cuotas"], p.get("arb"))
         p["prob"] = probabilidades(p, P)
     bs = boletos(partidos, hoy, ahora)
-    escribe("datos.json", {
+    escribe("datos.json", {"v": 2,   # si cambia el formato, sube el número aquí y en actualizar.yml
         "generado": ahora.isoformat(timespec="minutes"), "dia": hoy.isoformat(), "fuente": fuente, "avisos": avisos,
         "boletos": bs,
-        "partidos": [{"liga": p["liga"], "deporte": p["deporte"], "hora": p["hora"].isoformat(timespec="minutes"),
-                      "local": p["local"], "visit": p["visit"],
+        "partidos": [{"liga": p["liga"], "div": p["div"], "deporte": p["deporte"], "hora": p["hora"].isoformat(timespec="minutes"),
+                      "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {},
                       "med": {s: [round(x, 2) for x in v] for s, v in p["med"].items()} if p["med"] else None,
                       "m": [[*k, round(pr, 4) if pr else None, org, p["cuotas"].get(k, {}).get("bet365"),
                              p["cuotas"].get(k, {}).get("winamax"), int(es_firme(p, k) and org != "mezcla")]
                             for k, (pr, org) in sorted(p["prob"].items(), key=lambda x: str(x[0]))
                             # fuera las líneas extremas, que nadie juega
-                            if (0.05 < (pr or 0) < 0.95 if not p["cuotas"].get(k) else 1.03 <= max(p["cuotas"][k].values()) <= 15)
+                            if (0.05 < (pr or 0) < 0.95 if not p["cuotas"].get(k) else 1.1 <= max(p["cuotas"][k].values()) <= (6 if k[3] is not None else 26))
                             # jugadores: solo a cuatro días vista y con cuotas que sirven para una combinada
                             and (not k[0].startswith("j:") or p["hora"] < ahora + dt.timedelta(days=4)
-                                 and any(1.15 <= o <= 4 for o in p["cuotas"].get(k, {}).values()))]}
+                                 and any(1.15 <= o <= 6 for o in p["cuotas"].get(k, {}).values()))]}
                      for p in partidos]})
     if not any(b["dia"] == hoy.isoformat() and b["fuente"] == fuente for b in hist):   # lo publicado por la mañana no se reescribe
         # al historial va la primera de cada nivel: es la que la app recomienda
@@ -198,7 +235,7 @@ def main():
                          **{k: b[k] for k in ("nombre", "casa", "cuota", "prob", "valor", "firme")},
                          "patas": [{**x, "div": partidos[x["partido"]]["div"], "dia": partidos[x["partido"]]["hora"].date().isoformat(),
                                     "hora": partidos[x["partido"]]["hora"].isoformat(), "id": partidos[x["partido"]].get("id"),
-                                    "ids": partidos[x["partido"]].get("ids", {}).get(tuple(x["k"])), "local": partidos[x["partido"]]["local"], "visit": partidos[x["partido"]]["visit"]} for x in b["patas"]]})
+                                    "ids": partidos[x["partido"]].get("ids", {}).get(tuple(x["k"])), "deporte": partidos[x["partido"]]["deporte"], "local": partidos[x["partido"]]["local"], "visit": partidos[x["partido"]]["visit"]} for x in b["patas"]]})
     liquida(hist, historico)
     escribe("historial.json", hist)
     print(len(partidos), "partidos,", len(bs), "apuestas, fuente", fuente); print("\n".join(avisos))

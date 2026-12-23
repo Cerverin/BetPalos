@@ -5,6 +5,8 @@ Se actualiza solo una vez al día con GitHub Actions y se sirve con GitHub Pages
 
 - `diario.py` descarga los datos y calcula las apuestas. `validar.py` mide el acierto con los partidos ya jugados.
 - `modelo.py` tiene las estadísticas y `fuentes.py`, las descargas (football-data.co.uk y OddsPapi).
+- `contexto.py` prepara la previa: onces probables y bajas (ESPN y Fantasy Premier League), árbitros (football-data.co.uk)
+  y titulares (Google News). Google solo permite usar sus titulares de forma personal y no comercial.
 - `web/` es la página e `independiente/`, lo que permite instalarla como app.
 - La clave de OddsPapi va en el secreto `ODDSPAPI_KEY` del repositorio, nunca en el código.
 - Las apuestas que guarda cada persona se quedan en su dispositivo.

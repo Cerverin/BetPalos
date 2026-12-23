@@ -90,7 +90,7 @@ def proximos():
             continue
         hora = dt.datetime.combine(M.fecha(r["Date"]), dt.time.fromisoformat(r["Time"] or "12:00"), LONDRES)
         p = {"div": r["Div"], "liga": LIGAS[r["Div"]], "deporte": "futbol", "hora": hora.astimezone(MADRID),
-             "local": r["HomeTeam"], "visit": r["AwayTeam"], "cuotas": {}, "ref": {}}
+             "local": r["HomeTeam"], "visit": r["AwayTeam"], "cuotas": {}, "ref": {}, "arbitro": (r.get("Referee") or "").strip()}
         for mercado, cols in (("1x2", (("H", "1"), ("D", "X"), ("A", "2"))),
                               ("goles", ((">2.5", "mas"), ("<2.5", "menos")))):
             linea = 2.5 if mercado == "goles" else None
@@ -150,7 +150,7 @@ ALIAS = {"genoa cfc": "genoa", "lazio rome": "lazio", "como 1907": "como", "acf 
          "strasbourg alsace": "strasbourg", "aj auxerre": "auxerre", "estac troyes": "troyes", "stade brest 29": "brest",
          "ogc nice": "nice", "stade rennais fc": "rennes", "racing club de lens": "lens", "angers sco": "angers",
          "lille osc": "lille", "olympique lyon": "lyon", "fsv mainz": "mainz",
-         "manchester united": "man united", "manchester city": "man city", "nottingham forest": "nott m forest",
+         "spurs": "tottenham", "man utd": "man united", "manchester united": "man united", "manchester city": "man city", "nottingham forest": "nott m forest",
          "atletico madrid": "ath madrid", "atletico de madrid": "ath madrid", "athletic bilbao": "ath bilbao",
          "athletic club": "ath bilbao", "real sociedad": "sociedad", "real betis": "betis", "rayo vallecano": "vallecano",
          "celta vigo": "celta", "celta de vigo": "celta", "espanyol": "espanol", "rcd espanyol": "espanol",
@@ -299,7 +299,7 @@ class OddsPapi:
         for b in hist:
             if b["estado"] == "pendiente":
                 for x in b["patas"]:
-                    if "ok" not in x and x.get("ids") and x["hora"] < limite and (not x["div"] or x["k"][0].startswith("j:")):
+                    if "ok" not in x and x.get("ids") and x["hora"] < limite and not (x["div"] and M.sabe(x["k"])):
                         pend.setdefault(x["id"], []).append(x)
         for fid, xs in list(pend.items())[:maximo]:
             if self.hechas >= self.hoy_max:
@@ -342,54 +342,57 @@ class OddsPapi:
                     if casa != "pinnacle":
                         p["cuotas"].setdefault(k, {})[casa] = d[n][0]
                 # quitar el margen solo tiene sentido si las opciones se excluyen entre sí ("1+", "2+" no)
-                if len(d) == len(nombres) and len(d) > 1 and not any("+" in n for n in d):
+                casi = c["marketType"].split("-team")[0] in CASI_COMPLETOS
+                if len(ks) == len(d) > 1 and (casi or len(d) == len(nombres) and not any("+" in n for n in d)):
                     s = sum(1 / v[0] for v in d.values())
-                    obj = 2 if ks[n][0] == "doble" else 1
-                    if s >= obj * 0.98:
+                    obj = 2 if ks[n][0].startswith("doble") else 1
+                    if obj * (1.0 if casi else 0.98) <= s < obj * 1.6:
                         for k, q in zip(ks.values(), sin_margen([d[n][0] for n in ks], obj)):
                             p["ref"].setdefault(k, {})[casa] = q
 
 
+# Nombre propio de los mercados que ya tienen modelo o etiqueta corta; el resto conserva el tipo del catálogo
 PREFIJOS = {"totals": "goles", "totals-corners": "corners", "totals-bookings": "tarjetas", "totals-shots": "tiros",
-            "totals-shotsongoal": "puerta", "totals-saves": "paradas", "totals-fouls": "faltas"}
-JUGADOR = {"shots", "shotsongoal", "goals", "assists", "foulscommitted", "saves", "cards", "anytimegoalscorer",
-           "tackles", "points", "rebounds", "3pointers", "ptsassreb"}
+            "totals-shotsongoal": "puerta", "totals-saves": "paradas", "totals-fouls": "faltas",
+            "spreads": "handicap", "doublechance": "doble", "bothteamsscore": "ambos", "moneyline": "ganador"}
 SELES = {"over": "mas", "under": "menos", "yes": "si", "no": "no"}
+# Mercados cuyas opciones se excluyen entre sí aunque la casa no las liste todas (faltan solo las rarísimas)
+CASI_COMPLETOS = {"correctscore", "exactscore", "winningmargin"}
+DIRECTO = {"fulltime", "result"}
 
 
 def clave(c, salida, quien, deporte):
-    """Mercado del catálogo -> (mercado, equipo o jugador, selección, línea). None: no lo usamos."""
+    """Mercado del catálogo -> (mercado, equipo o jugador, selección, línea). None: no lo usamos.
+    Si no es del partido entero, el periodo va detrás de una arroba: "corners@p1" son los córners del primer tiempo."""
     t, per, h = c["marketType"], c["period"], float(c.get("handicap") or 0)
-    o = llano(salida)
+    o = salida.strip().lower()
     media = abs(h) % 1 == 0.5   # solo líneas ,5: sin devoluciones
+    futbol = deporte == "futbol"
+    # en baloncesto y NFL "fulltime" es sin prórroga y "result" con ella: solo se distinguen donde importa
+    sufijo = "" if per in DIRECTO else "@" + per
     if quien:
-        tipo = t.removeprefix("playertotals-").removeprefix("players-")
-        if per not in ("fulltime", "result") or tipo not in JUGADOR:
-            return None
-        if salida.endswith("+") and salida[:-1].isdigit() and int(salida[:-1]) > 0:   # "2+" es más de 1,5
-            return ("j:" + tipo, quien, "mas", int(salida[:-1]) - 0.5)
-        if o in ("over", "under") and media or o in ("yes", "no"):
-            return ("j:" + tipo, quien, SELES[o], h or None)
+        tipo = "j:" + t.removeprefix("playertotals-").removeprefix("players-")
+        if o.endswith("+") and o[:-1].isdigit() and int(o[:-1]) > 0:   # "2+" es más de 1,5
+            return (tipo + sufijo, quien, "mas", int(o[:-1]) - 0.5)
+        if o in ("over", "under"):
+            return (tipo + sufijo, quien, SELES[o], h) if media else None
+        return (tipo + sufijo, quien, SELES[o], None) if o in ("yes", "no") else None
+    if c.get("playerProp"):
         return None
-    if per != ("fulltime" if deporte == "futbol" else "result"):
-        return None
-    if deporte != "futbol":
-        if t == "moneyline" and o in "12":
-            return ("ganador", "", o, None)
-        if t == "totals" and media and o in ("over", "under"):
-            return ("puntos", "", SELES[o], h)
-        if t == "spreads" and media and o in "12":
-            return ("handicap", "", o, h if o == "1" else -h)
-        return None
-    if t == "1x2" and o in ("1", "x", "2"):
-        return ("1x2", "", o.upper(), None)
-    if t == "doublechance" and o in ("1x", "12", "x2", "2x"):
-        return ("doble", "", {"2x": "X2"}.get(o, o.upper()), None)
-    if t == "bothteamsscore" and o in ("yes", "no"):
-        return ("ambos", "", SELES[o], None)
     eq = ""
-    if t.startswith("teamtotals") and t[-6:] in ("-team1", "-team2"):
+    if t[-6:] in ("-team1", "-team2"):
         eq, t = "LV"[int(t[-1]) - 1], t[:-6].replace("teamtotals", "totals")
-    if t in PREFIJOS and media and o in ("over", "under"):
-        return (PREFIJOS[t], eq, SELES[o], h)
-    return None
+    m = PREFIJOS.get(t, t)
+    if m == "goles" and not futbol:
+        m = "puntos"
+    if o in ("over", "under"):
+        return (m + sufijo, eq, SELES[o], h) if media else None
+    if t.startswith("spreads"):
+        if t == "spreads-european":   # con empate: la línea es siempre la del local
+            return ("handicap3" + sufijo, "", o.upper(), h) if o in ("1", "x", "2") and h else None
+        return (m + sufijo, "", o, h if o == "1" else -h) if media and o in ("1", "2") else None
+    if m == "doble":
+        o = {"2x": "x2"}.get(o, o)
+    if t.startswith("race"):
+        return (m + sufijo, eq, o, h)
+    return (m + sufijo, eq, SELES.get(o, o.upper()), None)

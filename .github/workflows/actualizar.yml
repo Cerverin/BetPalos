@@ -2,6 +2,7 @@ name: Actualizar apuestas
 on:
   schedule:
     - cron: "34 8 * * *"   # 9:34 en invierno y 10:34 en verano, hora de España
+    - cron: "17 15 * * *"  # por la tarde solo se renuevan bajas, alineaciones y noticias, que no gastan cupo
   workflow_dispatch:
   push:
     branches: [main]
@@ -34,8 +35,9 @@ jobs:
           ODDSPAPI_KEY: ${{ secrets.ODDSPAPI_KEY }}
         # Un cambio en la página reutiliza las cuotas de hoy, para no gastar el cupo mensual de OddsPapi
         run: |
-          if [ "${{ github.event_name }}" = push ] && grep -q "\"dia\":\"$(TZ=Europe/Madrid date +%F)\"" cache/datos.json; then
+          if [ "${{ github.event_name }}" = push -o "${{ github.event.schedule }}" = "17 15 * * *" ] && grep -q '"v":2,' cache/datos.json && grep -q "\"dia\":\"$(TZ=Europe/Madrid date +%F)\"" cache/datos.json; then
             cp cache/datos.json web/datos.json
+            python3 -I contexto.py || cp cache/contexto.json web/contexto.json
           else
             python3 -I diario.py && python3 -I validar.py && cp web/datos.json cache/datos.json
           fi

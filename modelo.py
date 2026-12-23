@@ -38,6 +38,33 @@ def leer_csv(ruta):
     return sorted(out, key=lambda p: p["fecha"])
 
 
+PARTIDOS_ARBITRO = 15   # partidos "normales" que se suman a cada árbitro; con 15 es como mejor predice (3.408 partidos)
+
+
+def arbitros(partidos, hoy):
+    """{árbitro: (partidos, amarillas, rojas, faltas, factor de tarjetas, factor de faltas)}. El factor compara lo que
+    pita con lo que se esperaba de los equipos que le tocaron, no con la media a secas."""
+    out, mods = {}, {}
+    for p in partidos:
+        a = (p["raw"].get("Referee") or "").strip()
+        if not a:
+            continue
+        mes = p["fecha"].replace(day=1)
+        if mes not in mods:
+            mods[mes] = Modelo(partidos, mes)
+        m = mods[mes]
+        t = out.setdefault(a, [0, 0, 0, 0, 0, 0, 0, 0])
+        t[0] += 1
+        t[1] += float(p["raw"]["HY"]) + float(p["raw"]["AY"]); t[2] += float(p["raw"]["HR"]) + float(p["raw"]["AR"])
+        t[3] += sum(p["faltas"])
+        if min(m.n[p["local"]], m.n[p["visit"]]) >= 5:
+            t[4] += sum(p["tarjetas"]); t[5] += sum(m.media("tarjetas", p["local"], p["visit"]))
+            t[6] += sum(p["faltas"]); t[7] += sum(m.media("faltas", p["local"], p["visit"]))
+    kt, kf = PARTIDOS_ARBITRO * 4, PARTIDOS_ARBITRO * 22
+    return {a: (t[0], t[1] / t[0], t[2] / t[0], t[3] / t[0], (t[4] + kt) / (t[5] + kt), (t[6] + kf) / (t[7] + kf))
+            for a, t in out.items()}
+
+
 class Modelo:
     """Fuerza de ataque y defensa de cada equipo por estadística, con más peso a lo reciente."""
 
@@ -115,10 +142,13 @@ def marcador(lh, la, n=11, rho=-0.06):
     return [[v / t for v in f] for f in m]
 
 
-def mercados(mod, local, visit, extra=()):
+def mercados(mod, local, visit, extra=(), arbitro=None):
     """{(mercado, equipo, selección, línea): probabilidad}. equipo: '' total, 'L' local, 'V' visitante."""
     P = {}
     med = {s: mod.media(s, local, visit) for s in STATS}
+    if arbitro:
+        for s, f in (("tarjetas", arbitro[4]), ("faltas", arbitro[5])):
+            med[s] = tuple(x * f for x in med[s])
     M = marcador(*med["goles"])
     R = range(len(M))
     p1 = sum(M[i][j] for i in R for j in R if i > j)
@@ -152,19 +182,69 @@ def mercados(mod, local, visit, extra=()):
     return P, med
 
 
+PROPIOS = {"1x2", "doble", "ambos", "drawnobet", "correctscore", "halftime-fulltime", "handicap", "handicap3", "cleansheet",
+           "wintonil", "toscore", "oddeven", "toscoreinbh", "winbothh", "wineitherh", "highestscoringh", *STATS, "paradas"}
+
+
+def sabe(clave):
+    """¿Se puede resolver con los datos de football-data.co.uk? Lo demás se pregunta a OddsPapi."""
+    m, _, per = clave[0].partition("@")
+    return m in PROPIOS and (not per or per in ("p1", "p2") and m not in (set(STATS) | {"paradas"}) - {"goles"})
+
+
 def acierto(clave, p):
-    """¿Salió esta selección? p es un partido ya jugado."""
-    s, eq, sel, l = clave
-    gh, ga = p["goles"]
+    """¿Salió esta selección? p es un partido ya jugado. Devuelve True, False, "nula" o None si no se sabe."""
+    if not sabe(clave):
+        return None
+    (s, eq, sel, l), per = clave, ""
+    s, _, per = s.partition("@")
+    fin = p["goles"]
+    try:
+        des = float(p["raw"]["HTHG"]), float(p["raw"]["HTAG"])
+    except (KeyError, ValueError, TypeError):
+        if per or s in ("halftime-fulltime", "toscoreinbh", "winbothh", "wineitherh", "highestscoringh"):
+            return None
+        des = 0, 0
+    seg = fin[0] - des[0], fin[1] - des[1]
+    gh, ga = {"p1": des, "p2": seg}.get(per, fin)
+    signo = lambda g: "1" if g[0] > g[1] else "X" if g[0] == g[1] else "2"
+    n = 0 if eq == "L" else 1
+    si = lambda v: v == (sel == "si")
     if s == "1x2":
-        return sel == ("1" if gh > ga else "X" if gh == ga else "2")
+        return sel == signo((gh, ga))
     if s == "doble":
-        return ("1" if gh > ga else "X" if gh == ga else "2") in sel
+        return signo((gh, ga)) in sel
+    if s == "drawnobet":
+        return "nula" if gh == ga else sel == signo((gh, ga))
+    if s == "correctscore":
+        return sel == f"{gh:.0f}:{ga:.0f}"
+    if s == "halftime-fulltime":
+        return sel == signo(des) + "/" + signo(fin)
+    if s == "handicap":
+        return (gh - ga if sel == "1" else ga - gh) + l > 0
+    if s == "handicap3":
+        return sel == signo((gh + l, ga))
     if s == "ambos":
-        return (gh > 0 and ga > 0) == (sel == "si")
+        return si(gh > 0 and ga > 0)
+    if s == "cleansheet":
+        return si((gh, ga)[1 - n] == 0)
+    if s == "toscore":
+        return si((gh, ga)[n] > 0)
+    if s == "wintonil":
+        return si((gh, ga)[n] > 0 and (gh, ga)[1 - n] == 0)
+    if s == "toscoreinbh":
+        return si(des[n] > 0 and seg[n] > 0)
+    if s in ("winbothh", "wineitherh"):
+        g = [signo(x) == "12"[n] for x in (des, seg)]
+        return si(all(g) if s == "winbothh" else any(g))
+    if s == "highestscoringh":
+        a, b = (sum(des), sum(seg)) if not eq else (des[n], seg[n])
+        return sel == ("1ST" if a > b else "X" if a == b else "2ND")
+    if s == "oddeven":
+        return (sel == "ODD") == ((gh + ga if not eq else (gh, ga)[n]) % 2 == 1)
     if s == "paradas":
-        v = (max(0, p["puerta"][1] - ga), max(0, p["puerta"][0] - gh))
+        v = (max(0, p["puerta"][1] - fin[1]), max(0, p["puerta"][0] - fin[0]))
     else:
-        v = p[s]
-    x = sum(v) if eq == "" else v[0 if eq == "L" else 1]
+        v = (gh, ga) if s == "goles" else p[s]
+    x = sum(v) if eq == "" else v[n]
     return (x > l) == (sel == "mas")
