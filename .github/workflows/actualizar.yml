@@ -1,0 +1,48 @@
+name: Actualizar apuestas
+on:
+  schedule:
+    - cron: "34 8 * * *"   # 9:34 en invierno y 10:34 en verano, hora de España
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["*.py", "calendario.csv", "web/index.html", "independiente/**", ".github/workflows/**"]
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: actualizar
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.web.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v4
+        with:
+          path: cache
+          key: datos-${{ github.run_id }}
+          restore-keys: datos-
+      - name: Calcular las apuestas
+        env:
+          ODDSPAPI_KEY: ${{ secrets.ODDSPAPI_KEY }}
+        run: python3 -I diario.py && python3 -I validar.py
+      - name: Guardar el historial
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/historial.json web/validacion.json
+          git diff --cached --quiet || (git commit -m "Historial del día" && git push)
+      - run: mkdir -p sitio && cp web/* independiente/* sitio/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: sitio
+      - id: web
+        uses: actions/deploy-pages@v4

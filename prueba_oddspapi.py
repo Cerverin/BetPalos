@@ -1,0 +1,51 @@
+"""Prueba del lector de OddsPapi con respuestas inventadas que siguen su documentación (no son cuotas reales)."""
+import sys, os, json, datetime as dt, tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fuentes as F, diario as D, modelo as M
+F.CACHE = tempfile.mkdtemp(); F.time.sleep = lambda s: None
+mk = lambda i, t, h, outs, pp=False, per="fulltime": {"marketId": i, "marketType": t, "period": per, "handicap": h, "playerProp": pp,
+     "marketName": t, "outcomes": [{"outcomeId": i + j, "outcomeName": n} for j, n in enumerate(outs)]}
+CAT = [mk(101, "1x2", 0, ["1", "X", "2"]), mk(200, "totals-corners", 9.5, ["Over", "Under"]), mk(300, "totals", 2.25, ["Over", "Under"]),
+       mk(400, "teamtotals-shotsongoal-team2", 3.5, ["Over", "Under"]), mk(500, "playertotals-shots", 1.5, ["Over", "Under"], True),
+       mk(600, "1x2", 0, ["1", "X", "2"], per="p1")]
+def odds(m):
+    return {str(i): {"marketActive": True, "outcomes": {str(i + j): {"players": {pid: {"active": True, "price": p, "playerName": n}}}
+            for j, p in enumerate(ps)}} for i, (ps, pid, n) in m.items()}
+def baja(url, **_):
+    assert "apiKey=K" in url
+    if "account" in url: r = {"subscriptions": [{"is_active": True, "request_limit": 250, "request_count": 0}]}
+    elif "/sports" in url: r = [{"sportId": 10, "sportName": "Soccer"}, {"sportId": 11, "sportName": "Basketball"}]
+    elif "/tournaments" in url: r = [{"tournamentId": 8, "tournamentName": "LaLiga", "categoryName": "Spain"}] if "=10" in url else []
+    elif "/markets" in url: r = CAT
+    elif "/participants" in url: r = {"1": "Real Betis Seville", "2": "Atletico Madrid"}
+    elif "/settlements" in url: r = {"markets": {"500": {"outcomes": {"500": {"players": {"77": {"result": "WIN"}}}}}}}
+    else:
+        slug = url.split("bookmaker=")[1].split("&")[0].replace("%2B", "+")
+        f = {"bet365.es": 1.0, "winamax.es": 1.03, "pinnacle+30": 1.04}[slug]
+        r = [{"fixtureId": "a", "tournamentId": 8, "participant1Id": 1, "participant2Id": 2,
+              "startTime": "2026-12-23T20:00:00.000Z", "bookmakerOdds": {slug: {"bookmakerIsActive": True, "markets": odds({
+                  101: ([2.5 * f, 3.3 * f, 2.8 * f], "0", None), 200: ([1.9 * f, 1.85 * f], "0", None), 300: ([1.9, 1.9], "0", None),
+                  400: ([1.7 * f, 2.05 * f], "0", None), 500: ([1.8 * f, 1.9 * f], "77", "Isco"), 600: ([3, 2, 3], "0", None)})}}}]
+    return json.dumps(r).encode()
+F.baja = baja
+av = []; hoy = dt.date(2026, 12, 23)
+ps, casas = F.OddsPapi("K", hoy, av).partidos({"SP1": ["Betis", "Ath Madrid", "Ath Bilbao"], "E0": [], "I1": [], "D1": [], "F1": []})
+p = ps[0]
+assert (p["local"], p["visit"], p["div"]) == ("Betis", "Ath Madrid", "SP1"), p
+assert p["hora"].hour == 21 and casas >= {"bet365", "winamax"}
+assert set(p["cuotas"]) == {("1x2", "", s, None) for s in "1X2"} | {(m, e, s, l) for m, e, l in (("corners", "", 9.5), ("puerta", "V", 3.5), ("j:shots", "Isco", 1.5)) for s in ("mas", "menos")}
+assert p["cuotas"]["corners", "", "mas", 9.5] == {"bet365": 1.9, "winamax": 1.9 * 1.03}
+assert abs(sum(p["ref"]["1x2", "", s, None]["pinnacle"] for s in "1X2") - 1) < 1e-9
+p["prob"] = D.probabilidades(p, {})
+assert abs(sum(p["prob"]["doble", "", s, None][0] for s in ("1X", "12", "X2")) - 2) < 1e-9
+bs = D.boletos([p], hoy, dt.datetime(2026, 12, 23, 12, tzinfo=F.MADRID))
+assert bs and all(2 <= b["cuota"] <= 4 and len(b["patas"]) == 1 and min(x["cuota"] for x in b["patas"]) >= 1.19 for b in bs)
+h = [{"estado": "pendiente", "cuota": 2, "patas": [{"id": "a", "ids": p["ids"]["j:shots", "Isco", "mas", 1.5], "hora": "2020", "div": "SP1", "k": ["j:shots", "Isco", "mas", 1.5],
+     "dia": "2020-01-01", "local": "Betis", "visit": "Ath Madrid", "cuota": 2}]}]
+F.OddsPapi("K", hoy, av).resultados(h); D.liquida(h, {})
+assert h[0]["estado"] == "acertada", h
+E = ["Man United", "Man City", "Sheffield United", "Sheffield Weds", "Nott'm Forest", "Brighton", "West Ham", "Real Madrid", "Ath Madrid", "Sociedad"]
+for a, b in {"Manchester United": "Man United", "Manchester City": "Man City", "Brighton & Hove Albion": "Brighton", "Nottingham Forest": "Nott'm Forest",
+             "West Ham United": "West Ham", "Real Madrid": "Real Madrid", "Atlético Madrid": "Ath Madrid", "Real Sociedad": "Sociedad", "Real Oviedo": None}.items():
+    assert F.empareja(a, E) == b, (a, F.empareja(a, E))
+print("bien", av)

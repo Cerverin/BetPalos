@@ -1,0 +1,170 @@
+"""Modelo estadístico: de los partidos jugados a la probabilidad de cada mercado."""
+import csv, math, datetime as dt
+from collections import defaultdict
+
+# estadística: (columna local, columna visitante)
+STATS = {
+    "goles": ("FTHG", "FTAG"), "tiros": ("HS", "AS"), "puerta": ("HST", "AST"),
+    "faltas": ("HF", "AF"), "corners": ("HC", "AC"), "tarjetas": ("HY", "AY"),
+}
+VIDA_MEDIA = 200      # días en los que un partido pierde la mitad de su peso
+PARTIDOS_BASE = 8     # partidos "de media de liga" que se suman a cada equipo
+
+
+def fecha(s):
+    s = s.strip()
+    if "-" in s:
+        return dt.date.fromisoformat(s[:10])
+    d, m, a = s.split("/")
+    a = int(a)
+    return dt.date(a + 2000 if a < 100 else a, int(m), int(d))
+
+
+def leer_csv(ruta):
+    out = []
+    with open(ruta, encoding="utf-8-sig", errors="replace", newline="") as f:
+        for r in csv.DictReader(f):
+            try:
+                p = {"fecha": fecha(r["Date"]), "local": r["HomeTeam"], "visit": r["AwayTeam"]}
+                for k, (h, a) in STATS.items():
+                    p[k] = (float(r[h]), float(r[a]))
+                # las rojas cuentan como una tarjeta más
+                p["tarjetas"] = (p["tarjetas"][0] + float(r["HR"] or 0),
+                                 p["tarjetas"][1] + float(r["AR"] or 0))
+            except (KeyError, ValueError, TypeError, AttributeError):
+                continue
+            p["raw"] = r
+            out.append(p)
+    return sorted(out, key=lambda p: p["fecha"])
+
+
+class Modelo:
+    """Fuerza de ataque y defensa de cada equipo por estadística, con más peso a lo reciente."""
+
+    def __init__(self, partidos, hoy):
+        self.n = defaultdict(int)
+        self.mu, self.att, self.dfn = {}, {}, {}
+        jug = [(p, 0.5 ** ((hoy - p["fecha"]).days / VIDA_MEDIA)) for p in partidos if p["fecha"] < hoy]
+        for p, _ in jug:
+            self.n[p["local"]] += 1
+            self.n[p["visit"]] += 1
+        W = sum(w for _, w in jug) or 1
+        for s in STATS:
+            mh = sum(p[s][0] * w for p, w in jug) / W
+            ma = sum(p[s][1] * w for p, w in jug) / W
+            self.mu[s] = (mh, ma)
+            att, dfn = defaultdict(lambda: 1.0), defaultdict(lambda: 1.0)
+            for _ in range(6):
+                na, da, nd, dd = (defaultdict(float) for _ in range(4))
+                for p, w in jug:
+                    h, a = p["local"], p["visit"]
+                    na[h] += w * p[s][0]; da[h] += w * mh * dfn[a]
+                    na[a] += w * p[s][1]; da[a] += w * ma * dfn[h]
+                    nd[a] += w * p[s][0]; dd[a] += w * mh * att[h]
+                    nd[h] += w * p[s][1]; dd[h] += w * ma * att[a]
+                k = PARTIDOS_BASE * (mh + ma) / 2
+                att = defaultdict(lambda: 1.0, {t: (na[t] + k) / (da[t] + k) for t in da})
+                dfn = defaultdict(lambda: 1.0, {t: (nd[t] + k) / (dd[t] + k) for t in dd})
+            self.att[s], self.dfn[s] = dict(att), dict(dfn)
+
+    def media(self, s, local, visit):
+        mh, ma = self.mu[s]
+        a, d = self.att[s], self.dfn[s]
+        x = mh * a.get(local, 1) * d.get(visit, 1), ma * a.get(visit, 1) * d.get(local, 1)
+        if s == "goles":
+            # los tiros a puerta predicen goles mejor que los propios goles: mitad y mitad
+            g, t = self.mu["goles"], self.mu["puerta"]
+            y = self.media("puerta", local, visit)
+            x = tuple(0.5 * x[i] + 0.5 * y[i] * g[i] / t[i] for i in (0, 1))
+        return x
+
+
+# varianza / media medida en los totales y en cada equipo (ver validar.py)
+DISP_TOTAL = {"goles": 1.0, "tiros": 1.3, "puerta": 1.05, "faltas": 1.2, "corners": 1.2, "tarjetas": 1.1}
+DISP_EQUIPO = {"goles": 1.0, "tiros": 1.65, "puerta": 1.1, "faltas": 1.05, "corners": 1.42, "tarjetas": 1.0,
+               "paradas": 1.2}
+
+
+def dist(media, disp, n=70):
+    """Poisson, o binomial negativa cuando hay más dispersión que en una Poisson."""
+    media = max(media, 0.05)
+    if disp <= 1.001:
+        return [math.exp(-media + k * math.log(media) - math.lgamma(k + 1)) for k in range(n)]
+    r, p = media / (disp - 1), 1 / disp
+    return [math.exp(math.lgamma(k + r) - math.lgamma(r) - math.lgamma(k + 1)
+                     + r * math.log(p) + k * math.log(1 - p)) for k in range(n)]
+
+
+def mas_de(d, linea):
+    return sum(v for k, v in enumerate(d) if k > linea)
+
+
+LINEAS = {"goles": (1.5, 2.5, 3.5), "tiros": (19.5, 21.5, 23.5, 25.5, 27.5), "puerta": (6.5, 7.5, 8.5, 9.5),
+          "faltas": (20.5, 22.5, 24.5, 26.5), "corners": (7.5, 8.5, 9.5, 10.5, 11.5),
+          "tarjetas": (2.5, 3.5, 4.5, 5.5)}
+LINEAS_EQ = {"goles": (0.5, 1.5), "tiros": (8.5, 10.5, 12.5, 14.5), "puerta": (2.5, 3.5, 4.5, 5.5),
+             "faltas": (9.5, 11.5, 13.5), "corners": (3.5, 4.5, 5.5), "tarjetas": (0.5, 1.5, 2.5),
+             "paradas": (1.5, 2.5, 3.5)}
+
+
+def marcador(lh, la, n=11, rho=-0.06):
+    ph, pa = dist(lh, 1, n), dist(la, 1, n)
+    m = [[ph[i] * pa[j] for j in range(n)] for i in range(n)]
+    m[0][0] *= 1 - lh * la * rho; m[0][1] *= 1 + lh * rho; m[1][0] *= 1 + la * rho; m[1][1] *= 1 - rho
+    t = sum(map(sum, m))
+    return [[v / t for v in f] for f in m]
+
+
+def mercados(mod, local, visit, extra=()):
+    """{(mercado, equipo, selección, línea): probabilidad}. equipo: '' total, 'L' local, 'V' visitante."""
+    P = {}
+    med = {s: mod.media(s, local, visit) for s in STATS}
+    M = marcador(*med["goles"])
+    R = range(len(M))
+    p1 = sum(M[i][j] for i in R for j in R if i > j)
+    px = sum(M[i][i] for i in R)
+    p2 = 1 - p1 - px
+    P["1x2", "", "1", None], P["1x2", "", "X", None], P["1x2", "", "2", None] = p1, px, p2
+    P["doble", "", "1X", None], P["doble", "", "12", None], P["doble", "", "X2", None] = p1 + px, p1 + p2, px + p2
+    btts = sum(M[i][j] for i in R for j in R if i and j)
+    P["ambos", "", "si", None], P["ambos", "", "no", None] = btts, 1 - btts
+
+    def linea(s, eq, d, lineas):
+        # además de las líneas habituales, las que ofrezcan las casas
+        for l in {*lineas, *(k[3] for k in extra if k[0] == s and k[1] == eq)}:
+            o = mas_de(d, l)
+            P[s, eq, "mas", l], P[s, eq, "menos", l] = o, 1 - o
+
+    tot = [0.0] * 21
+    for i in R:
+        for j in R:
+            tot[i + j] += M[i][j]
+    linea("goles", "", tot, LINEAS["goles"])
+    for s, (h, a) in med.items():
+        if s != "goles":
+            linea(s, "", dist(h + a, DISP_TOTAL[s]), LINEAS[s])
+        linea(s, "L", dist(h, DISP_EQUIPO[s]), LINEAS_EQ[s])
+        linea(s, "V", dist(a, DISP_EQUIPO[s]), LINEAS_EQ[s])
+    # paradas del portero = tiros a puerta del rival menos sus goles
+    med["paradas"] = (med["puerta"][1] - med["goles"][1], med["puerta"][0] - med["goles"][0])
+    for eq, m in zip("LV", med["paradas"]):
+        linea("paradas", eq, dist(m, DISP_EQUIPO["paradas"]), LINEAS_EQ["paradas"])
+    return P, med
+
+
+def acierto(clave, p):
+    """¿Salió esta selección? p es un partido ya jugado."""
+    s, eq, sel, l = clave
+    gh, ga = p["goles"]
+    if s == "1x2":
+        return sel == ("1" if gh > ga else "X" if gh == ga else "2")
+    if s == "doble":
+        return ("1" if gh > ga else "X" if gh == ga else "2") in sel
+    if s == "ambos":
+        return (gh > 0 and ga > 0) == (sel == "si")
+    if s == "paradas":
+        v = (max(0, p["puerta"][1] - ga), max(0, p["puerta"][0] - gh))
+    else:
+        v = p[s]
+    x = sum(v) if eq == "" else v[0 if eq == "L" else 1]
+    return (x > l) == (sel == "mas")
