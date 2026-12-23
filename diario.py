@@ -1,7 +1,7 @@
 """Genera las apuestas del día. Uso: python3 -I diario.py [auto|todo|recalcula]  ->  web/datos.json, web/registro-*.json y web/aciertos.json
 auto: mira el plan del día y no hace nada si no toca. todo: lee las cuotas. recalcula: usa las ya leídas, sin gastar cupo.
 Con la variable ODDSPAPI_KEY usa bet365.es; sin ella, solo Bet365 de football-data.co.uk."""
-import sys, os, json, math, itertools, datetime as dt
+import sys, os, json, math, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modelo as M, fuentes as F, contexto as X, plan as A, registro as R
 
@@ -10,10 +10,10 @@ CUOTA_MAX, DIAS, POR_GRUPO = 4.0, 7, 30
 # y cuántas selecciones se prueban por debajo y por encima de una cuota (para que haya de las dos)
 BUSCA = {"segura": (1.10, 0.7, 1, 3, 1.19, 0.7, 1.25, (20, 20)),
          "muchas": (1.19, 0.7, 3, 4, 2, 0, 1.4, (28, 8)),
-         "valor": (1.19, 0, 1, 4, 2, 0, 1.4, (12, 18))}
+         "valor": (1.19, 0, 1, 8, 2, 0, 1.4, (12, 18))}
 # nombre, búsqueda, cuota mínima y máxima, y máximo de selecciones
-GRUPOS = (("70 % o más", "segura", 1.19, 2, 3), ("Cuota 2", "valor", 2, 2.5, 2), ("Cuotas pequeñas", "muchas", 2, 4.0001, 4),
-          ("Cuota más alta", "valor", 2.5, 4.0001, 4))
+GRUPOS = (("70 % o más", "segura", 1.19, 2, 3), ("Cuota 2", "valor", 2, 2.5, 4), ("Cuotas pequeñas", "muchas", 2, 4.0001, 4),
+          ("Cuota más alta", "valor", 2.5, 4.0001, 8))
 CASTIGO = 0.03   # cada selección de más suma error de estimación: tiene que compensarlo
 WEB = os.path.join(F.AQUI, "web")
 # Contra Bet365 el modelo no mejora al mercado en 1X2 y goles (ver validar.py): ahí manda el mercado.
@@ -103,29 +103,34 @@ def boletos(partidos, hoy, ahora):
                     mejores.append(x)
                     for k in topes:
                         usos[k] = usos.get(k, 0) + 1
-            for n in range(nmin, nmax + 1):
-                for c in itertools.combinations(mejores, n):
-                    o = math.prod(x[2] for x in c)
-                    if total <= o <= CUOTA_MAX and len({x[4] for x in c}) == n:
-                        pr = math.prod(x[1] for x in c)
-                        if pr >= ptotal:
-                            # las de muchas selecciones se eligen por probabilidad de acertarlas todas; el resto, por valor
-                            cand[b].append((pr if b == "muchas" else pr * o - CASTIGO * (n - 1), pr, o, c))
+
+            def junta(desde, c, o, pr):
+                n = len(c)
+                if n >= nmin and o >= total:
+                    # las de cuotas pequeñas se eligen por probabilidad de acertarlas todas; el resto, por valor
+                    cand[b].append((pr if b == "muchas" else pr * o - CASTIGO * (n - 1), pr, o, c))
+                if n < nmax:
+                    for q in range(desde, len(mejores)):
+                        x = mejores[q]
+                        if o * x[2] <= CUOTA_MAX and pr * x[1] >= ptotal and all(x[4] != y[4] for y in c):
+                            junta(q + 1, (*c, x), o * x[2], pr * x[1])
+            junta(0, (), 1, 1)
     for x in cand.values():
         x.sort(key=lambda x: -x[0])
-    out = []
+    out, vistas = [], set()   # vistas: para no repetir la misma apuesta en dos grupos
     for nombre, b, lo, hi, nmax in GRUPOS:
         grupo = [x for x in cand[b] if lo <= x[2] < hi and len(x[3]) <= nmax]
         elegidas, ya, usos = [], set(), {}
-        # variedad: ni una selección ni una familia de mercados se repite más de lo imprescindible para llegar a 30
-        for tope, tfam in ((1, 2), (1, 3), (2, 4), (2, 8), (3, 12), (5, 20), (99, 99)):
+        # variedad: ni una selección, ni una familia de mercados, ni un número de selecciones se repite más de lo imprescindible para llegar a 30.
+        # La primera vuelta guarda sitio para las dos mejores de cada número de selecciones
+        for tope, tfam, tnum in ((3, 99, 2), (1, 2, 6), (1, 3, 8), (2, 4, 10), (2, 8, 12), (3, 12, 15), (5, 20, 20), (99, 99, 99)):
             for q, x in enumerate(grupo):
                 if len(elegidas) >= POR_GRUPO:
                     break
-                ids = [(y[4], *y[5][:2]) for y in x[3]]; fs = {familia(y[5]) for y in x[3]}
-                if q not in ya and all(usos.get(i, 0) < tope for i in ids) and all(usos.get(f, 0) < tfam for f in fs):
-                    elegidas.append(x); ya.add(q)
-                    for i in (*ids, *fs):
+                ids = [(y[4], *y[5][:2]) for y in x[3]]; fs = {familia(y[5]) for y in x[3]}; n = len(x[3])
+                if q not in ya and x[3] not in vistas and (usos.get(n, 0) < tnum or b == "segura" and tnum > 2) and all(usos.get(i, 0) < tope for i in ids) and all(usos.get(f, 0) < tfam for f in fs):
+                    elegidas.append(x); ya.add(q); vistas.add(x[3])
+                    for i in (*ids, *fs, n):
                         usos[i] = usos.get(i, 0) + 1
             if len(elegidas) >= POR_GRUPO:
                 break
