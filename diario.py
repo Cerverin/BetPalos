@@ -1,8 +1,9 @@
-"""Genera las apuestas del día. Uso: python3 -I diario.py  ->  web/datos.json y web/historial.json
+"""Genera las apuestas del día. Uso: python3 -I diario.py [auto|todo|recalcula]  ->  web/datos.json y web/historial.json
+auto: mira el plan del día y no hace nada si no toca. todo: lee las cuotas. recalcula: usa las ya leídas, sin gastar cupo.
 Con la variable ODDSPAPI_KEY usa bet365.es y winamax.es; sin ella, solo Bet365 de football-data.co.uk."""
 import sys, os, json, math, itertools, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import modelo as M, fuentes as F, contexto as X
+import modelo as M, fuentes as F, contexto as X, plan as A
 
 CUOTA_MIN_PATA, CUOTA_MIN, CUOTA_MAX, DIAS = 1.19, 2.0, 4.0, 7
 MAX_PATAS, POR_NIVEL = 4, 10
@@ -159,8 +160,18 @@ def escribe(nombre, d):
     os.replace(ruta + ".tmp", ruta)
 
 
-def main():
+def main(modo="todo"):
     ahora = dt.datetime.now(F.MADRID); hoy = ahora.date(); avisos = []
+    estado, fest = {}, os.path.join(F.CACHE, "plan.json")
+    if os.path.exists(fest):
+        with open(fest, encoding="utf-8") as f:
+            estado = json.load(f)
+    tarea = {"todo": "todo", "recalcula": []}.get(modo, A.toca(estado, ahora))
+    if modo == "auto" and not tarea:
+        print("No toca actualizar"); return False
+    leer = "todo" if tarea == "todo" else {x["gid"] for x in tarea if x["gid"]}
+    for x in tarea if tarea != "todo" else []:
+        x["hecha"] = True
     historico = F.historico(hoy, avisos)
     partidos, casas = [], set()
     clave = os.environ.get("ODDSPAPI_KEY", "").strip()
@@ -174,10 +185,24 @@ def main():
             eq = {d: {t for p in ps if (hoy - p["fecha"]).days < 200 for t in (p["local"], p["visit"])}
                   for d, ps in historico.items()}
             api = F.OddsPapi(clave, hoy, avisos)
-            api.resultados(hist)
-            partidos, casas = api.partidos(eq)
+            if leer == "todo":
+                api.resultados(hist)
+            partidos, casas = api.partidos(eq, leer)
+            leido = {g: dt.datetime.fromisoformat(t) for g, t in api.leido.items()}
+            if leer == "todo" or not estado:
+                estado = {"dia": hoy.isoformat(), "plan": A.planifica(partidos, api.coste, leido, ahora, A.presupuesto(api.quedan - api.hechas, partidos, ahora))}
+            # lo que ha fallado se intenta una vez más al cabo de una hora
+            if leer and api.fallos and not estado.get("repetida") and api.quedan > api.hechas:
+                estado["repetida"] = True
+                estado["plan"] += [{"hora": (ahora + dt.timedelta(hours=1)).isoformat(timespec="minutes"), "gid": g, "por": "", "n": 0} for g in sorted(api.fallos)]
+            print("Consultas:", api.hechas, "de", api.quedan, "que quedaban")
         except (RuntimeError, KeyError, TypeError, ValueError) as e:
             avisos.append(f"OddsPapi: {type(e).__name__} {e}".replace(clave, "***"))
+    if clave and estado.get("dia") != hoy.isoformat() and leer == "todo":   # si OddsPapi no responde, no se insiste cada media hora
+        estado = {"dia": hoy.isoformat(), "plan": [{"hora": (ahora + dt.timedelta(hours=2)).isoformat(timespec="minutes"), "gid": g, "por": "", "n": 0}
+                                                   for g in ({x["gid"] for x in estado.get("plan", []) if x["gid"]} or {None})]}
+    with open(fest, "w", encoding="utf-8") as f:
+        json.dump(estado, f, ensure_ascii=False)
     fuente = "es" if casas & set(F.CASAS) else "fd"
     vistos = {(p["div"], p["local"], p["visit"]): p for p in partidos}
     for nombre, f in (("Próximos partidos", F.proximos), ("Calendario", F.calendario)):
@@ -213,11 +238,12 @@ def main():
                 P, p["med"] = M.mercados(mod, p["local"], p["visit"], p["cuotas"], p.get("arb"))
         p["prob"] = probabilidades(p, P)
     bs = boletos(partidos, hoy, ahora)
-    escribe("datos.json", {"v": 2,   # si cambia el formato, sube el número aquí y en actualizar.yml
+    escribe("datos.json", {"v": 3,
         "generado": ahora.isoformat(timespec="minutes"), "dia": hoy.isoformat(), "fuente": fuente, "avisos": avisos,
+        "plan": [{k: x[k] for k in ("hora", "por", "n")} for x in estado.get("plan", []) if not x.get("hecha")],
         "boletos": bs,
         "partidos": [{"liga": p["liga"], "div": p["div"], "deporte": p["deporte"], "hora": p["hora"].isoformat(timespec="minutes"),
-                      "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {},
+                      "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {}, "leido": p.get("leido"),
                       "med": {s: [round(x, 2) for x in v] for s, v in p["med"].items()} if p["med"] else None,
                       "m": [[*k, round(pr, 4) if pr else None, org, p["cuotas"].get(k, {}).get("bet365"),
                              p["cuotas"].get(k, {}).get("winamax"), int(es_firme(p, k) and org != "mezcla")]
@@ -239,7 +265,11 @@ def main():
     liquida(hist, historico)
     escribe("historial.json", hist)
     print(len(partidos), "partidos,", len(bs), "apuestas, fuente", fuente); print("\n".join(avisos))
+    return True
 
 
 if __name__ == "__main__":
-    main()
+    hecho = main(*sys.argv[1:2])
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"hecho={int(hecho)}\n")

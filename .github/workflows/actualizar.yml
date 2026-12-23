@@ -1,8 +1,7 @@
 name: Actualizar apuestas
 on:
   schedule:
-    - cron: "34 8 * * *"   # 9:34 en invierno y 10:34 en verano, hora de España
-    - cron: "17 15 * * *"  # por la tarde solo se renuevan bajas, alineaciones y noticias, que no gastan cupo
+    - cron: "7,37 6-22 * * *"   # pasa cada media hora, pero solo actualiza a las horas que decide plan.py
   workflow_dispatch:
   push:
     branches: [main]
@@ -17,40 +16,52 @@ jobs:
   actualizar:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment:
-      name: github-pages
-      url: ${{ steps.web.outputs.page_url }}
+    outputs:
+      hecho: ${{ steps.calcula.outputs.hecho }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: cache
           key: datos-${{ github.run_id }}
           restore-keys: datos-
       - name: Calcular las apuestas
+        id: calcula
         env:
           ODDSPAPI_KEY: ${{ secrets.ODDSPAPI_KEY }}
-        # Un cambio en la página reutiliza las cuotas de hoy, para no gastar el cupo mensual de OddsPapi
-        run: |
-          if [ "${{ github.event_name }}" = push -o "${{ github.event.schedule }}" = "17 15 * * *" ] && grep -q '"v":2,' cache/datos.json && grep -q "\"dia\":\"$(TZ=Europe/Madrid date +%F)\"" cache/datos.json; then
-            cp cache/datos.json web/datos.json
-            python3 -I contexto.py || cp cache/contexto.json web/contexto.json
-          else
-            python3 -I diario.py && python3 -I validar.py && cp web/datos.json cache/datos.json
-          fi
+          # un cambio en el código recalcula con las cuotas ya leídas, sin gastar el cupo mensual de OddsPapi
+          MODO: ${{ github.event_name == 'schedule' && 'auto' || github.event_name == 'push' && 'recalcula' || 'todo' }}
+        run: python3 -I diario.py "$MODO"
+      - if: steps.calcula.outputs.hecho == '1'
+        run: python3 -I validar.py
+      - uses: actions/cache/save@v4
+        if: always() && steps.calcula.outputs.hecho != '0'
+        with:
+          path: cache
+          key: datos-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Guardar el historial
+        if: steps.calcula.outputs.hecho == '1'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add web/historial.json web/validacion.json
           git diff --cached --quiet || (git commit -m "Historial del día" && git push)
-      - run: mkdir -p sitio && cp web/* independiente/* sitio/
-      - uses: actions/configure-pages@v5
+      - if: steps.calcula.outputs.hecho == '1'
+        run: mkdir -p sitio && cp web/* independiente/* sitio/
       - uses: actions/upload-pages-artifact@v3
+        if: steps.calcula.outputs.hecho == '1'
         with:
           path: sitio
+  publicar:
+    needs: actualizar
+    if: needs.actualizar.outputs.hecho == '1'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.web.outputs.page_url }}
+    steps:
       - id: web
         uses: actions/deploy-pages@v4

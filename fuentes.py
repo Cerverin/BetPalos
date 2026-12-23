@@ -188,8 +188,6 @@ class OddsPapi:
         c = next((x for x in c.get("subscriptions", []) if x.get("is_active")), c)
         lim, usadas = c.get("request_limit"), c.get("request_count")
         self.quedan = lim - usadas if isinstance(lim, (int, float)) and isinstance(usadas, (int, float)) else 8
-        fin = (hoy.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
-        self.hoy_max = max(2, int(self.quedan / (fin - hoy).days)) if self.quedan >= 2 else 0
 
     def pide(self, ruta, **q):
         q["apiKey"] = self.clave
@@ -228,41 +226,53 @@ class OddsPapi:
             grupos.append(sale)
         return grupos
 
-    def partidos(self, equipos):
-        """equipos: {división: nombres}. Devuelve partidos con cuotas de cada casa."""
-        out, casas_ok = {}, set()
+    def partidos(self, equipos, leer=()):
+        """equipos: {división: nombres}. leer: grupos de ligas que se piden ahora, o "todo" (los que tienen partidos cerca).
+        Lo demás sale de la última lectura guardada. Devuelve los partidos y las casas con cuotas."""
+        out, casas_ok, ahora = {}, set(), dt.datetime.now(MADRID)
         grupos = self.torneos()
         plan = [(g, c) for g in grupos[:1] for c in (*CASAS.items(), ("pinnacle", REFERENCIA))]
         plan += [(g, c) for g in grupos[1:] for c in CASAS.items()]
-        ruta = os.path.join(CACHE, "agenda.json")
-        agenda = {}
-        if os.path.exists(ruta):
-            with open(ruta) as h:
-                agenda = json.load(h)
-        hoy, visto = self.hoy.isoformat(), {}
-        for g, (casa, slug) in plan:
-            if not g:
+        plan = [(g, ",".join(str(t[0]) for t in g), casa, slug) for g, (casa, slug) in plan if g]
+        self.coste, self.leido, self.fallos = {}, {}, set()
+        fichero = lambda gid, casa: os.path.join(CACHE, f"cuotas-{gid.replace(',', '-')}-{casa}.json")
+        guardado = {}
+        for g, gid, casa, slug in plan:
+            self.coste[gid] = self.coste.get(gid, 0) + 1
+            if os.path.exists(fichero(gid, casa)):
+                with open(fichero(gid, casa), encoding="utf-8") as h:
+                    guardado[gid, casa] = json.load(h)
+
+        def cerca(gid):
+            """¿Hay que leerlo esta mañana? Si su próximo partido está lejos se mira solo cada 3 días."""
+            xs = [v for (i, _), v in guardado.items() if i == gid]
+            if not xs or min(v["t"] for v in xs) < (ahora - dt.timedelta(days=2, hours=20)).isoformat():
+                return True
+            ya, lim = ahora.astimezone(dt.timezone.utc).isoformat()[:16], (ahora + dt.timedelta(hours=40)).astimezone(dt.timezone.utc).isoformat()[:16]
+            return any(ya < f.get("startTime", "")[:16] < lim for v in xs for f in v["d"])
+        pedir = {gid for _, gid, _, _ in plan if (cerca(gid) if leer == "todo" else gid in leer)}
+        for g, gid, casa, slug in plan:
+            # un grupo que no se ha leído nunca se pide siempre
+            if gid in pedir or (gid, casa) not in guardado:
+                if self.hechas >= self.quedan:
+                    self.avisos.append("Cupo mensual de OddsPapi agotado: quedan las últimas cuotas leídas")
+                    self.fallos.add(gid)
+                else:
+                    time.sleep(1.1)
+                    try:
+                        fs = self.pide("odds-by-tournaments", bookmaker=slug, oddsFormat="decimal", tournamentIds=gid)
+                        guardado[gid, casa] = {"t": ahora.isoformat(timespec="minutes"), "d": fs if isinstance(fs, list) else []}
+                        with open(fichero(gid, casa), "w", encoding="utf-8") as h:
+                            json.dump(guardado[gid, casa], h, separators=(",", ":"))
+                    except RuntimeError as e:
+                        self.avisos.append(f"{slug}: {e}"); self.fallos.add(gid)
+            if (gid, casa) not in guardado:
                 continue
-            gid = ",".join(str(t[0]) for t in g)
-            # si el próximo partido del grupo está lejos, no se gasta cupo; se vuelve a mirar cada 3 días
-            a = agenda.get(gid)
-            if a and a["mirado"] != hoy and a["mirado"] > (self.hoy - dt.timedelta(days=3)).isoformat() \
-                    and a["proximo"] > (self.hoy + dt.timedelta(days=3)).isoformat():
-                continue
-            if self.hechas >= self.hoy_max:
-                self.avisos.append("Cupo diario de OddsPapi alcanzado: algunas ligas se quedan sin cuotas hoy")
-                break
-            time.sleep(1.1)
-            try:
-                fs = self.pide("odds-by-tournaments", bookmaker=slug, oddsFormat="decimal",
-                               tournamentIds=gid)
-            except RuntimeError as e:
-                self.avisos.append(f"{slug}: {e}"); continue
+            fs, t = guardado[gid, casa]["d"], guardado[gid, casa]["t"]
+            self.leido[gid] = min(t, self.leido.get(gid, t))
             info = {t[0]: t for t in g}
-            if isinstance(fs, list):
-                visto.setdefault(gid, []).extend(f["startTime"] for f in fs if f.get("startTime", "") >= hoy)
-            for f in fs if isinstance(fs, list) else []:
-                t = info.get(f.get("tournamentId"))
+            for f in fs:
+                t0, t = guardado[gid, casa]["t"], info.get(f.get("tournamentId"))
                 bk = (f.get("bookmakerOdds") or {}).get(slug)
                 if not t or not bk or bk.get("suspended") or bk.get("bookmakerIsActive") is False:
                     continue
@@ -280,16 +290,12 @@ class OddsPapi:
                         else:
                             self.avisos.append(f"Sin estadísticas para {l} - {v}"); div = None
                     p = out[f["fixtureId"]] = {
-                        "div": div, "liga": LIGAS.get(t[2]) or t[4], "id": f["fixtureId"], "ids": {},
+                        "div": div, "liga": LIGAS.get(t[2]) or t[4], "id": f["fixtureId"], "ids": {}, "gid": gid, "leido": t0,
                         "deporte": {"Soccer": "futbol", "Basketball": "baloncesto"}.get(t[3], "nfl"),
                         "hora": dt.datetime.fromisoformat(f["startTime"].replace("Z", "+00:00")).astimezone(MADRID),
                         "local": l, "visit": v, "cuotas": {}, "ref": {}}
                 self.lee_mercados(p, casa, bk.get("markets") or {}, t[1])
                 casas_ok.add(casa)
-        for gid, ini in visto.items():
-            agenda[gid] = {"mirado": hoy, "proximo": min(ini, default="9999")}
-        with open(ruta, "w") as h:
-            json.dump(agenda, h)
         return list(out.values()), casas_ok
 
     def resultados(self, hist, maximo=3):
@@ -302,7 +308,7 @@ class OddsPapi:
                     if "ok" not in x and x.get("ids") and x["hora"] < limite and not (x["div"] and M.sabe(x["k"])):
                         pend.setdefault(x["id"], []).append(x)
         for fid, xs in list(pend.items())[:maximo]:
-            if self.hechas >= self.hoy_max:
+            if self.hechas >= self.quedan:
                 break
             time.sleep(2.1)
             try:
