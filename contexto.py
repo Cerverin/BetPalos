@@ -23,7 +23,7 @@ DIAS, ULTIMOS, MAX_FICHAS, MAX_NOTICIAS = 5, 5, 320, 60
 
 
 def trae(url):
-    q = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; tipster-diario)"})
+    q = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible)"})
     with urllib.request.urlopen(q, timeout=30) as r:
         b = r.read()
     return gzip.decompress(b) if b[:2] == b"\x1f\x8b" else b
