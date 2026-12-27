@@ -1,10 +1,12 @@
 """Decide cada día a qué horas se vuelven a leer las cuotas, sin pasar del cupo gratis de OddsPapi.
-Cada lectura va unos 75 minutos antes de los partidos que más interesan: las alineaciones ya están saliendo y hay más mercados."""
+Las lecturas van a las horas fijas de PASADAS, que son las únicas a las que se sabe que la web se va a actualizar:
+para cada partido, la última que llega antes de que empiece."""
 import unicodedata, datetime as dt
 from zoneinfo import ZoneInfo
 
-ANTES = dt.timedelta(minutes=75)
-ALCANCE = dt.timedelta(hours=3, minutes=30)   # partidos que se benefician de una lectura
+PASADAS = (dt.time(12, 20), dt.time(15, 20), dt.time(19, 20))   # además de la primera, a las 8:20. Si cambian, cambia también la tarea que las lanza
+ANTES = dt.timedelta(minutes=20)              # margen mínimo entre la lectura y el partido
+ALCANCE = dt.timedelta(hours=4, minutes=20)   # partidos que se benefician de una lectura
 MINIMO = 3.0                                  # interés por consulta para que merezca la pena
 RESERVA = 6                                   # consultas del mes que no se tocan, para poder terminar una lectura
 MADRID = ZoneInfo("Europe/Madrid")
@@ -50,7 +52,9 @@ def presupuesto(quedan, partidos, ahora):
 def planifica(partidos, coste, leido, ahora, cupo):
     """Horas de lectura para lo que queda de día. coste y leido van por grupo de ligas (gid)."""
     ps = [p for p in partidos if p.get("gid") and ahora < p["hora"] < fin_del_dia(ahora)]
-    noche = fin_del_dia(ahora) - dt.timedelta(hours=6, minutes=45)   # 23:15
+    base = (fin_del_dia(ahora) - dt.timedelta(days=1)).date()
+    pasadas = [dt.datetime.combine(base, h, MADRID) for h in PASADAS]
+    noche = pasadas[-1]   # la última vale para todo lo que se juega después, también de madrugada
     leido = {g: [t] for g, t in leido.items()}
     out = []
     while True:
@@ -58,8 +62,8 @@ def planifica(partidos, coste, leido, ahora, cupo):
         for g in {p["gid"] for p in ps}:
             suyos = [p for p in ps if p["gid"] == g]
             for ini in {p["hora"] for p in suyos}:
-                t = min(ini - ANTES, noche)   # de madrugada no se actualiza
-                if t < ahora + dt.timedelta(minutes=45) or coste[g] > cupo:
+                t = max((x for x in pasadas if x <= ini - ANTES), default=None)
+                if t is None or t < ahora + dt.timedelta(minutes=45) or coste[g] > cupo:
                     continue
                 cubre = [p for p in suyos if t < p["hora"] <= t + ALCANCE or t == noche <= p["hora"]]
                 # un partido gana según lo vieja que estaría su cuota sin esta lectura: a partir de 6 horas, del todo
@@ -76,7 +80,7 @@ def planifica(partidos, coste, leido, ahora, cupo):
         leido.setdefault(g, []).append(t); cupo -= coste[g]
         out.append({"hora": t.isoformat(timespec="minutes"), "gid": g, "por": f"{p['local']} – {p['visit']}", "n": n})
     # bajas, alineaciones y titulares no gastan cupo: siempre hay un repaso por la tarde
-    tarde = dt.datetime.combine(ahora.date(), dt.time(17), MADRID)
+    tarde = pasadas[1]
     if ahora < tarde and ps and not any(abs(dt.datetime.fromisoformat(x["hora"]) - tarde) < dt.timedelta(hours=1, minutes=30) for x in out):
         out.append({"hora": tarde.isoformat(timespec="minutes"), "gid": None, "por": "", "n": 0})
     return sorted(out, key=lambda x: x["hora"])

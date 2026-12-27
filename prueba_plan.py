@@ -13,11 +13,13 @@ def dia(ps, d, quedan, lee=9):
     a = T(d, lee); c = A.presupuesto(quedan, ps, a)
     pl = A.planifica(ps, C, {g: a for g in C}, a, c)
     gasto = sum(C[x["gid"]] for x in pl if x["gid"])
-    assert gasto <= c and all(a < dt.datetime.fromisoformat(x["hora"]) <= T(d, 23, 15) for x in pl), (gasto, c, pl)
+    assert gasto <= c and all(a < dt.datetime.fromisoformat(x["hora"]) and x["hora"][11:16] in ("12:20", "15:20", "19:20") for x in pl), (gasto, c, pl)
     print(d, "presupuesto", c, "gasto", gasto, [(x["hora"][11:16], x["gid"], x["por"], x["n"]) for x in pl])
     return pl
 s, ch, fl = dia(sabado, 16, 130), dia(champions, 20, 90), dia(flojo, 18, 100)
-assert any("Real Madrid" in x["por"] or "Inter" in x["por"] for x in s) and any(x["gid"] == "uefa" and x["hora"][11:16] == "19:45" for x in ch)
+assert any("Real Madrid" in x["por"] or "Inter" in x["por"] for x in s) and any(x["gid"] == "uefa" and x["hora"][11:16] == "19:20" for x in ch)
+# ningún partido se lee después de empezar: Real Madrid – Barcelona a las 21:00 y el de las 14:00 tienen su pasada antes
+assert any(x["hora"][11:16] == "19:20" for x in s) and not [x for x in A.planifica([P("LaLiga", "Real Madrid", "Barcelona", T(16, 12, 30))], C, {}, T(16, 9), 50) if x["gid"]]
 assert not [x for x in fl if x["gid"]]
 assert dia(sabado, 16, 5) and not [x for x in dia(sabado, 16, 5) if x["gid"]]   # sin cupo no se gasta
 e = {"dia": "2027-01-16", "plan": s}
