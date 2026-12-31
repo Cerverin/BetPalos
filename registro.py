@@ -180,8 +180,9 @@ def cuenta(filas):
     return [*n.values(), round(sum(f[1] for f in ya) / len(ya), 4) if ya else None, round(sum(f[2] - 1 if f[0] == "acertada" else -1 for f in ya), 2)]
 
 
-def estadisticas(reg, familia, grupos):
-    ap = [b for m in reg.values() for b in m["ap"]]; sel = [x for m in reg.values() for x in m["sel"]]
+def estadisticas(reg, familia, grupo):
+    """El resumen y los días cuentan solo `grupo`, lo que se recomienda ahora. Los grupos que ya no salen conservan su fila."""
+    ap = [b for m in reg.values() for b in m["ap"]]; suyas = [b for b in ap if b["g"] == grupo]; sel = [x for m in reg.values() for x in m["sel"]]
     fa = lambda b: (b["e"], b["p"], b["c"])
     fs = lambda x: ("sin datos" if x.get("sin") else "pendiente" if "ok" not in x else "nula" if x.get("nula") else "acertada" if x["ok"] else "fallada", x["p"], x["o"])
 
@@ -192,7 +193,7 @@ def estadisticas(reg, familia, grupos):
         ks = sorted(d, key=orden or (lambda k: -len(d[k])))
         return [[k, *cuenta(d[k])] for k in ks]
     banda = lambda x: min(9, int(x["p"] * 10)) * 10
-    return {"desde": min((b["dia"] for b in ap), default=None), "meses": sorted(reg), "apuestas": cuenta([fa(b) for b in ap]), "selecciones": cuenta([fs(x) for x in sel]),
-            "grupos": por(ap, lambda b: b["g"], fa, lambda k: grupos.index(k) if k in grupos else 99),
+    return {"desde": min((b["dia"] for b in ap), default=None), "meses": sorted(reg), "apuestas": cuenta([fa(b) for b in suyas]), "selecciones": cuenta([fs(x) for x in sel]),
+            "grupos": por(ap, lambda b: b["g"], fa, lambda k: (k != grupo, k == "Anteriores")),
             "mercados": por(sel, lambda x: familia(x["k"]), fs), "ligas": por(sel, lambda x: x["liga"], fs),
-            "bandas": por(sel, banda, fs, lambda k: k), "dias": por(ap, lambda b: b["dia"], fa, lambda k: k)}
+            "bandas": por(sel, banda, fs, lambda k: k), "dias": por(suyas, lambda b: b["dia"], fa, lambda k: k)}

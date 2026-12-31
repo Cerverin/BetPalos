@@ -38,6 +38,7 @@ R.X.espn = lambda ruta: {"events": []} if "scoreboard" in ruta else espn()
 R.resuelve(reg, {}, hora + dt.timedelta(hours=3), []); assert [b["e"] for b in m["ap"]] == ["acertada", "fallada", "acertada", "pendiente"], m["ap"]
 assert m["ap"][2]["c"] == 1.5   # la selección anulada cuenta a cuota 1
 R.resuelve(reg, {}, hora + dt.timedelta(days=7), []); assert m["ap"][3]["e"] == "sin datos"
-e = R.estadisticas(reg, lambda k: k[0], ["A", "B"])
-assert e["grupos"] == [["A", 1, 1, 0, 0, 0, 0.5, -0.5], ["B", 1, 0, 0, 0, 1, 0.7, 0.5]], e["grupos"]
+e = R.estadisticas(reg, lambda k: k[0], "B")
+b = [1, 0, 0, 0, 1, 0.7, 0.5]
+assert e["grupos"] == [["B", *b], ["A", 1, 1, 0, 0, 0, 0.5, -0.5]] and e["apuestas"] == b and [x[1:] for x in e["dias"]] == [b], e
 print("bien")

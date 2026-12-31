@@ -5,15 +5,10 @@ import sys, os, json, math, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modelo as M, fuentes as F, contexto as X, plan as A, registro as R
 
-CUOTA_MAX, DIAS, POR_GRUPO = 4.0, 7, 30
-# Cómo se buscan las apuestas: cuota y probabilidad mínimas de cada selección, cuántas se juntan, cuota y probabilidad mínimas del total,
-# y cuántas selecciones se prueban por debajo y por encima de una cuota (para que haya de las dos)
-BUSCA = {"segura": (1.10, 0.7, 1, 3, 1.19, 0.7, 1.25, (20, 20)),
-         "muchas": (1.19, 0.7, 3, 4, 2, 0, 1.4, (28, 8)),
-         "valor": (1.19, 0, 1, 8, 2, 0, 1.4, (12, 18))}
-# nombre, búsqueda, cuota mínima y máxima, y máximo de selecciones
-GRUPOS = (("70 % o más", "segura", 1.19, 2, 3), ("Cuota 2", "valor", 2, 2.5, 4), ("Cuotas pequeñas", "muchas", 2, 4.0001, 4),
-          ("Cuota más alta", "valor", 2.5, 4.0001, 8))
+DIAS, POR_GRUPO = 7, 30
+# Cómo se buscan las apuestas: cuota mínima de cada selección, cuota mínima y máxima del total, máximo de selecciones, y cuántas
+# selecciones se prueban por debajo y por encima de una cuota (para que haya de las dos)
+GRUPO, MIN_SEL, CUOTA_MIN, CUOTA_MAX, MAX_SEL, CORTE, CABE = "Cuota 2", 1.19, 2, 2.5, 4, 1.4, (12, 18)
 CASTIGO = 0.03   # cada selección de más suma error de estimación: tiene que compensarlo
 WEB = os.path.join(F.AQUI, "web")
 # Contra Bet365 el modelo no mejora al mercado en 1X2 y goles (ver validar.py): ahí manda el mercado.
@@ -73,10 +68,10 @@ def es_firme(p, k):
 
 
 def boletos(partidos, hoy, ahora):
-    """Hasta 30 apuestas por grupo, de más a menos probable. Un partido por selección. Si no hay 30 que cumplan, salen menos.
+    """Hasta 30 apuestas de cuota 2, de más a menos probable. Un partido por selección. Si no hay 30 que cumplan, salen menos.
     La web repite este mismo cálculo (función `genera`) cuando se filtra: si cambia aquí, cámbialo allí."""
     fin = dt.datetime.combine(hoy + dt.timedelta(days=1), dt.time(6), F.MADRID)   # lo de esta madrugada cuenta como hoy
-    cand = {b: [] for b in BUSCA}
+    cand = []
     for casa in F.CASAS:
         patas = []
         for i, p in enumerate(partidos):
@@ -87,62 +82,52 @@ def boletos(partidos, hoy, ahora):
                         continue
                     o = p["cuotas"].get(k, {}).get(casa)
                     # sin referencia del mercado, o con un valor imposible, no se recomienda
-                    if o and pr and org in RECOMIENDA and 1.10 <= o <= CUOTA_MAX \
+                    if o and pr and org in RECOMIENDA and MIN_SEL <= o < CUOTA_MAX \
                             and pr * o < (1.15 if es_firme(p, k) else 1.10):
                         patas.append((pr * o, pr, o, casa, i, k))
         patas.sort(key=lambda x: -x[0])
-        for b, (omin, pmin, nmin, nmax, total, ptotal, corte, cabe) in BUSCA.items():
-            mejores, usos = [], {}
-            for x in patas:
-                f, m = familia(x[5]), (x[4], *x[5][:2])   # m: el mismo mercado con otra línea
-                if x[2] < omin or x[1] < pmin:
-                    continue
-                t = x[2] < corte
-                topes = {m: 2, (t, x[4]): 9, (t, f): 6, (t, f, x[4]): 3, t: cabe[0 if t else 1]}
-                if all(usos.get(k, 0) < n for k, n in topes.items()):
-                    mejores.append(x)
-                    for k in topes:
-                        usos[k] = usos.get(k, 0) + 1
+        mejores, usos = [], {}
+        for x in patas:
+            f, m = familia(x[5]), (x[4], *x[5][:2])   # m: el mismo mercado con otra línea
+            t = x[2] < CORTE
+            topes = {m: 2, (t, x[4]): 9, (t, f): 6, (t, f, x[4]): 3, t: CABE[0 if t else 1]}
+            if all(usos.get(k, 0) < n for k, n in topes.items()):
+                mejores.append(x)
+                for k in topes:
+                    usos[k] = usos.get(k, 0) + 1
 
-            def junta(desde, c, o, pr):
-                n = len(c)
-                if n >= nmin and o >= total:
-                    # las de cuotas pequeñas se eligen por probabilidad de acertarlas todas; el resto, por valor
-                    cand[b].append((pr if b == "muchas" else pr * o - CASTIGO * (n - 1), pr, o, c))
-                if n < nmax:
-                    for q in range(desde, len(mejores)):
-                        x = mejores[q]
-                        if o * x[2] <= CUOTA_MAX and pr * x[1] >= ptotal and all(x[4] != y[4] for y in c):
-                            junta(q + 1, (*c, x), o * x[2], pr * x[1])
-            junta(0, (), 1, 1)
-    for x in cand.values():
-        x.sort(key=lambda x: -x[0])
-    out, vistas = [], set()   # vistas: para no repetir la misma apuesta en dos grupos
-    for nombre, b, lo, hi, nmax in GRUPOS:
-        grupo = [x for x in cand[b] if lo <= x[2] < hi and len(x[3]) <= nmax]
-        elegidas, ya, usos = [], set(), {}
-        # variedad: ni una selección, ni una familia de mercados, ni un número de selecciones se repite más de lo imprescindible para llegar a 30.
-        # La primera vuelta guarda sitio para las dos mejores de cada número de selecciones
-        for tope, tfam, tnum in ((3, 99, 2), (1, 2, 6), (1, 3, 8), (2, 4, 10), (2, 8, 12), (3, 12, 15), (5, 20, 20), (99, 99, 99)):
-            for q, x in enumerate(grupo):
-                if len(elegidas) >= POR_GRUPO:
-                    break
-                ids = [(y[4], *y[5][:2]) for y in x[3]]; fs = {familia(y[5]) for y in x[3]}; n = len(x[3])
-                if q not in ya and x[3] not in vistas and (usos.get(n, 0) < tnum or b == "segura" and tnum > 2) and all(usos.get(i, 0) < tope for i in ids) and all(usos.get(f, 0) < tfam for f in fs):
-                    elegidas.append(x); ya.add(q); vistas.add(x[3])
-                    for i in (*ids, *fs, n):
-                        usos[i] = usos.get(i, 0) + 1
+        def junta(desde, c, o, pr):
+            if o >= CUOTA_MIN:
+                cand.append((pr * o - CASTIGO * (len(c) - 1), pr, o, c))
+            if len(c) < MAX_SEL:
+                for q in range(desde, len(mejores)):
+                    x = mejores[q]
+                    if o * x[2] < CUOTA_MAX and all(x[4] != y[4] for y in c):
+                        junta(q + 1, (*c, x), o * x[2], pr * x[1])
+        junta(0, (), 1, 1)
+    cand.sort(key=lambda x: -x[0])
+    elegidas, ya, usos = [], set(), {}
+    # variedad: ni una selección, ni una familia de mercados, ni un número de selecciones se repite más de lo imprescindible para llegar a 30.
+    # La primera vuelta guarda sitio para las dos mejores de cada número de selecciones
+    for tope, tfam, tnum in ((3, 99, 2), (1, 2, 6), (1, 3, 8), (2, 4, 10), (2, 8, 12), (3, 12, 15), (5, 20, 20), (99, 99, 99)):
+        for q, x in enumerate(cand):
             if len(elegidas) >= POR_GRUPO:
                 break
-        for _, pr, o, c in sorted(elegidas, key=lambda x: (-x[1], -x[0])):   # se enseñan de más a menos probable
-            # valor según el mercado solo; si depende de las estadísticas o de una sola casa, está sin demostrar
-            evm = math.prod(partidos[x[4]].get("solo_mercado", {}).get(x[5], x[1]) * x[2] for x in c) - 1
-            firme = evm > 0 and all(es_firme(partidos[x[4]], x[5]) for x in c)
-            ev = pr * o
-            out.append({"nombre": nombre, "casa": c[0][3], "cuota": round(o, 2), "prob": round(pr, 4),
-                        "valor": round(ev - 1, 4), "firme": firme,
-                        "stake": round(min(2 if firme else 0.5, 25 * max(0, (ev - 1) / (o - 1))), 2),
-                        "patas": [{"partido": x[4], "k": list(x[5]), "cuota": x[2], "prob": round(x[1], 4)} for x in c]})
+            ids = [(y[4], *y[5][:2]) for y in x[3]]; fs = {familia(y[5]) for y in x[3]}; n = len(x[3])
+            if q not in ya and usos.get(n, 0) < tnum and all(usos.get(i, 0) < tope for i in ids) and all(usos.get(f, 0) < tfam for f in fs):
+                elegidas.append(x); ya.add(q)
+                for i in (*ids, *fs, n):
+                    usos[i] = usos.get(i, 0) + 1
+    out = []
+    for _, pr, o, c in sorted(elegidas, key=lambda x: (-x[1], -x[0])):   # se enseñan de más a menos probable
+        # valor según el mercado solo; si depende de las estadísticas o de una sola casa, está sin demostrar
+        evm = math.prod(partidos[x[4]].get("solo_mercado", {}).get(x[5], x[1]) * x[2] for x in c) - 1
+        firme = evm > 0 and all(es_firme(partidos[x[4]], x[5]) for x in c)
+        ev = pr * o
+        out.append({"nombre": GRUPO, "casa": c[0][3], "cuota": round(o, 2), "prob": round(pr, 4),
+                    "valor": round(ev - 1, 4), "firme": firme,
+                    "stake": round(min(2 if firme else 0.5, 25 * max(0, (ev - 1) / (o - 1))), 2),
+                    "patas": [{"partido": x[4], "k": list(x[5]), "cuota": x[2], "prob": round(x[1], 4)} for x in c]})
     return out
 
 
@@ -248,7 +233,7 @@ def main(modo="todo"):
     R.resuelve(reg, historico, ahora, avisos, api, sobra)
     for mes, m in reg.items():
         escribe(f"registro-{mes}.json", m)
-    escribe("aciertos.json", R.estadisticas(reg, familia, [g[0] for g in GRUPOS]))
+    escribe("aciertos.json", R.estadisticas(reg, familia, GRUPO))
     print(len(partidos), "partidos,", len(bs), "apuestas, fuente", fuente); print("\n".join(avisos))
     return True
 
