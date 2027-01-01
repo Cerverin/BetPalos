@@ -219,8 +219,9 @@ INTERES = re.compile(r"lesi|\bbajas?\b|\bdudas?\b|sanci|convoca|alineaci|\bonces
 RUIDO = re.compile(r"en vivo|en directo|dónde ver|donde ver|online|horario|cuotas|apuesta|apostar|pron[oó]stico|gratis|stream|entradas|resultados|\btv\b|fantasy|biwenger|comunio|\bfemenin|\bsub-?\d\d|juvenil|temporada baja|baja el valor|\bcantera", re.I)
 
 
-def titulares(q, dias):
-    u = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": f"{q} when:{dias}d", "hl": "es", "gl": "ES", "ceid": "ES:es"})
+def titulares(q, dias, hl="es"):
+    gl = hl[-2:].upper()
+    u = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": f"{q} when:{dias}d", "hl": hl, "gl": gl, "ceid": f"{gl}:{hl[:2]}"})
     out = []
     for i in ET.fromstring(trae(u)).iter("item"):
         medio = (i.findtext("source") or "").strip(); t = (i.findtext("title") or "").strip()
@@ -254,8 +255,13 @@ def noticias(p):
     return sorted(out, key=lambda t: t[3], reverse=True)[:5]
 
 
-def noticia_arbitro(p):
+def noticia_arbitro(p, conocidos=()):
     a, b = p["nom"]
+    if conocidos:   # ligas británicas: la prensa es inglesa y solo vale el titular que nombra a un árbitro del histórico
+        for t in titulares(f'referee "{a}" "{b}"', 6, "en-GB"):
+            if nombra(t[0], a) and nombra(t[0], b) and arbitro_en(t[0], conocidos):
+                return t
+        return []
     for t in titulares(f'árbitro "{a}" "{b}"', 6):
         if re.search(r"[áa]rbitr|colegiad|dirigir|pitar", t[0], re.I) and nombra(t[0], a) and nombra(t[0], b):
             return t
@@ -263,10 +269,13 @@ def noticia_arbitro(p):
 
 
 def arbitro_en(titular, conocidos):
-    """Árbitro del histórico ("P Tierney") cuyo apellido sale en el titular, si solo hay uno."""
-    t = F.llano(titular)
-    r = [a for a in conocidos if len(a.split()[-1]) > 3 and re.search(rf"\b{re.escape(F.llano(a.split()[-1]))}\b", t)]
-    return r[0] if len(r) == 1 else None
+    """Árbitro del histórico ("P Tierney") que sale en el titular con nombre y apellido ("Paul Tierney"), si solo hay uno.
+    El apellido solo no basta: hay árbitros que se apellidan England o Jones."""
+    t = re.sub(r"(,|;| and| y)[^,;]*\bvar\b.*", "", F.llano(re.sub(r"[,;]", " , ", titular).replace(" , ", " zzz ")).replace("zzz", ","))
+    r = [a for a in conocidos if re.search(rf"\b{F.llano(a)[0]}\w* {re.escape(F.llano(a).split()[-1])}\b", t)]
+    # si el titular habla de varios partidos ("Barrott para el United, Paul Tierney para el City") no se sabe de cuál es cada uno
+    otros = [a for a in conocidos if a not in r and len(a.split()[-1]) > 3 and re.search(rf"\b{re.escape(F.llano(a).split()[-1])}\b", t)]
+    return r[0] if len(r) == 1 and not [a for a in otros if a.split()[-1] != r[0].split()[-1]] else None
 
 
 # ---------- números de cada equipo ----------
@@ -321,8 +330,6 @@ def reune(partidos, historico, hoy, avisos):
         p["ult"] = [ult.get(t["id"]) for t in p["espn"][2:4]] if p["espn"] else [None, None]
     idx = range(len(ps))
     nots = en_paralelo(lambda i: noticias(ps[i]), idx[:MAX_NOTICIAS], avisos, "Noticias", 3)
-    narb = en_paralelo(lambda i: noticia_arbitro(ps[i]), [i for i in idx if not ps[i].get("arbitro")
-                                                         and (ps[i]["div"] in GRANDES or not ps[i]["div"])][:30], avisos, "Árbitros", 3)
     tabla = {d: M.arbitros(historico[d], hoy) for d in {p["div"] for p in ps if p["div"]}
              if any((q["raw"].get("Referee") or "").strip() for q in historico[d][-50:])}
     ruta = os.path.join(F.CACHE, "contexto.json")   # si hoy falla Google News, valen los titulares de la vez anterior
@@ -330,6 +337,11 @@ def reune(partidos, historico, hoy, avisos):
     if os.path.exists(ruta):
         with open(ruta, encoding="utf-8") as f:
             antes = json.load(f)["partidos"]
+    # primero las ligas con estadísticas de árbitros, que son las que cambian las probabilidades; lo ya sabido no se vuelve a buscar
+    faltan = sorted((i for i in idx if not ps[i].get("arbitro") and (ps[i]["div"] in GRANDES or ps[i]["div"] in tabla or not ps[i]["div"])
+                     and not arbitro_en((antes.get(clave(ps[i]), {}).get("arbn") or [""])[0], tabla.get(ps[i]["div"], ()))),
+                    key=lambda i: (ps[i]["hora"].date() > hoy + dt.timedelta(days=1), ps[i]["div"] not in tabla))
+    narb = en_paralelo(lambda i: noticia_arbitro(ps[i], tabla.get(ps[i]["div"], ())), faltan[:40], avisos, "Árbitros", 3)
     cif, out = {}, {}
     def numeros(nombre, div):
         for d in [div] if div else [x for x in historico if historico[x]]:
@@ -370,10 +382,13 @@ def reune(partidos, historico, hoy, avisos):
             c["arbn"] = narb[i]
             if t and not nombre:
                 nombre, enlace = arbitro_en(narb[i][0], t), narb[i][2]
+        if not nombre and viejo.get("arb"):   # la fuente de hoy ha fallado: vale lo que se sabía
+            nombre, enlace = viejo["arb"]["n"], viejo["arb"].get("u")
         if nombre:
             c["arb"] = {"n": nombre}
             if t and nombre in t:
-                p["arb"] = t[nombre]
+                if t[nombre][0] >= M.MIN_ARBITRO:
+                    p["arb"] = t[nombre]
                 q = [x["raw"] for x in historico[p["div"]] if (x["raw"].get("Referee") or "").strip()]
                 c["arb"] |= {"d": [round(x, 2) for x in t[nombre]], "u": enlace,
                              "m": [round(sum(float(x[a]) + float(x[b]) for x in q) / len(q), 2) for a, b in (("HY", "AY"), ("HR", "AR"), ("HF", "AF"))]}

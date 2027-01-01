@@ -1,5 +1,5 @@
 """Modelo estadístico: de los partidos jugados a la probabilidad de cada mercado."""
-import csv, math, datetime as dt
+import csv, re, math, datetime as dt
 from collections import defaultdict
 
 # estadística: (columna local, columna visitante)
@@ -38,6 +38,9 @@ def leer_csv(ruta):
     return sorted(out, key=lambda p: p["fecha"])
 
 
+# Mercados en los que pesa quién pita. Sin sus números no se recomiendan. La web tiene la misma expresión (`PITA`).
+PITA = re.compile(r"tarjetas|faltas|bookings|card|foul|penal")
+MIN_ARBITRO = 5         # con menos partidos suyos es como no saber quién es
 PARTIDOS_ARBITRO = 15   # partidos "normales" que se suman a cada árbitro; con 15 es como mejor predice (3.408 partidos)
 
 
@@ -120,6 +123,26 @@ def dist(media, disp, n=70):
     r, p = media / (disp - 1), 1 / disp
     return [math.exp(math.lgamma(k + r) - math.lgamma(r) - math.lgamma(k + 1)
                      + r * math.log(p) + k * math.log(1 - p)) for k in range(n)]
+
+
+def con_arbitro(k, p, arb, peso):
+    """Lleva a la probabilidad p de la casa lo que este árbitro se aparta de lo normal. Solo para contar tarjetas o faltas;
+    en los mercados de comparar equipos o de penaltis no hay con qué ajustar y p se queda igual."""
+    m, _, sel, l = k
+    f = arb[5 if re.search("faltas|foul", m) else 4] ** peso
+    if m == "j:cards":
+        l = 0.5
+    if l is None or l < 0 or sel not in ("mas", "menos", "si", "no") or "spreads" in m or "penal" in m or not 0 < p < 1:
+        return p
+    def pasa(media):
+        d = dist(media, 1, 90); o = mas_de(d, l)
+        return o / max(1e-9, 1 - d[int(l)]) if l % 1 == 0 else o
+    q, a, b = p if sel in ("mas", "si") else 1 - p, 0.01, 60
+    for _ in range(40):   # la media que da esa probabilidad
+        c = (a + b) / 2
+        a, b = (c, b) if pasa(c) < q else (a, c)
+    q = pasa(a * f)
+    return q if sel in ("mas", "si") else 1 - q
 
 
 def mas_de(d, linea):

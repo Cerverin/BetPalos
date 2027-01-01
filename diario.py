@@ -59,7 +59,21 @@ def probabilidades(p, P):
             out[k] = (next(iter(p["cuotas"][k].values())) ** -1.11, "casa")
         else:
             out[k] = (None, "")
+        # lo que el modelo no calcula también se ajusta al árbitro
+        pr, org = out[k]
+        if p.get("arb") and pr and org in ("mercado", "casa") and M.PITA.search(k[0]):
+            q = M.con_arbitro(k, pr, p["arb"], PESO_RESTO)
+            if org == "casa":   # sigue sin poder salir con valor
+                q = min(q, 1 / next(iter(p["cuotas"][k].values())))
+            elif q != pr:
+                p.setdefault("solo_mercado", {})[k] = pr; org = "mezcla"
+            out[k] = (q, org)
     return out
+
+
+def recomendable(p, k):
+    """Tarjetas, faltas y demás mercados que dependen del árbitro, solo si se sabe quién pita y cómo pita."""
+    return bool(p.get("arb")) or not M.PITA.search(k[0])
 
 
 def es_firme(p, k):
@@ -78,7 +92,7 @@ def boletos(partidos, hoy, ahora):
             if ahora < p["hora"] < fin:
                 j = p.get("jug", {}); fuera = {*j.get("no", ()), *j.get("banca", ())}   # de baja, o suplente probable
                 for k, (pr, org) in p["prob"].items():
-                    if k[0].startswith("j:") and k[1] in fuera:
+                    if k[0].startswith("j:") and k[1] in fuera or not recomendable(p, k):
                         continue
                     o = p["cuotas"].get(k, {}).get(casa)
                     # sin referencia del mercado, o con un valor imposible, no se recomienda
@@ -218,7 +232,7 @@ def main(modo="todo"):
         "plan": [{k: x[k] for k in ("hora", "por", "n")} for x in estado.get("plan", []) if not x.get("hecha")],
         "boletos": bs,
         "partidos": [{"liga": p["liga"], "div": p["div"], "hora": p["hora"].isoformat(timespec="minutes"),
-                      "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {}, "leido": p.get("leido"), "menor": int(bool(p.get("menor"))), "imp": p.get("imp", 1),
+                      "local": p["local"], "visit": p["visit"], "jug": p.get("jug") or {}, "leido": p.get("leido"), "menor": int(bool(p.get("menor"))), "arb": int(bool(p.get("arb"))), "imp": p.get("imp", 1),
                       "med": {s: [round(x, 2) for x in v] for s, v in p["med"].items()} if p["med"] else None,
                       "m": [[*k, round(pr, 4) if pr else None, org, p["cuotas"].get(k, {}).get("bet365"),
                              int(es_firme(p, k) and org != "mezcla")]
