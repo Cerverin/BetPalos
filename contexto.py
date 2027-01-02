@@ -1,6 +1,6 @@
 """Lo que rodea a cada partido: onces probables, bajas, árbitro, racha, descanso y titulares  ->  web/contexto.json
 Uso suelto: python3 -I contexto.py (lo actualiza sin gastar cupo de OddsPapi). Si una fuente falla, el partido sale sin ese dato."""
-import sys, os, re, json, gzip, difflib, urllib.parse, urllib.request, datetime as dt, xml.etree.ElementTree as ET
+import sys, os, re, html, json, gzip, difflib, urllib.parse, urllib.request, datetime as dt, xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
@@ -255,6 +255,48 @@ def noticias(p):
     return sorted(out, key=lambda t: t[3], reverse=True)[:5]
 
 
+INGLESAS = ("E0", "E1", "E2", "E3")
+
+
+def designaciones(hoy, avisos):
+    """[(local, visitante, árbitro, enlace)] de las ligas inglesas, según los anuncios de la Premier y de la EFL."""
+    def premier():
+        pide = lambda r: json.loads(trae("https://footballapi.pulselive.com/" + r))
+        fs = pide("football/fixtures?comps=1&page=0&pageSize=40&sort=asc&statuses=U&altIds=true")["content"]
+        ids = {f["altIds"]["opta"].lstrip("g"): [t["team"]["name"] for t in f["teams"]] for f in fs if f.get("altIds", {}).get("opta")}
+        out = []
+        for h in sorted(pide("search/PremierLeague/?terms=referee%20appointments%20Matchweek&type=text&size=20&start=0&fullObjectResponse=true")["hits"]["hit"], key=lambda h: h["response"]["date"]):
+            r = h["response"]
+            if "referee appointments" in r["title"].lower() and r["date"][:10] >= (hoy - dt.timedelta(days=12)).isoformat():
+                # cada partido es una ficha con su número, y detrás va el párrafo con los árbitros
+                for trozo in r["body"].split('data-match-reference="')[1:]:
+                    a = re.search(r"Referee:?\s*</strong>\s*:?\s*([^.<(]+)", trozo)
+                    if a and trozo.split('"')[0] in ids:
+                        out.append((*ids[trozo.split('"')[0]], a[1].strip(), f"https://www.premierleague.com/en/news/{r['id']}"))
+        return out
+
+    def efl():
+        web = "https://www.efl.com"; out = []
+        fecha = lambda u: dt.datetime.strptime("/".join(u.split("/")[2:5]), "%Y/%B/%d").date()
+        for u in sorted(set(re.findall(r"/news/20\d\d/[a-z]+/\d+/[^\"\\?\s<]*referee-appointment[^\"\\?\s<]*", trae(web + "/category/match-officials/").decode("utf-8", "replace"))), key=fecha):   # si se repite un partido, manda el último anuncio
+            if fecha(u) >= hoy - dt.timedelta(days=12):
+                t = html.unescape(trae(web + u).decode("utf-8", "replace").replace("\\u002F", "/").replace("\\u003C", "<").replace("\\u003E", ">"))
+                out += [(l.strip(), v.strip(), q.strip(), web + u)
+                        for l, v, q in re.findall(r"<h5>([^<]+?) v ([^<(]+?)\s*(?:\([^<]*)?</h5>(?:\\n|\s)*<p>(?:\s|<br ?/?>)*Referee: ([^<\\]+)", t)]
+        return out
+    r = en_paralelo(lambda f: f(), (premier, efl), avisos, "Designaciones inglesas")
+    return [x for v in r.values() for x in v]
+
+
+def pon_designaciones(ps, lista):
+    """Apunta en cada partido el árbitro anunciado: p["desig"] = (nombre, enlace)."""
+    eq = {e for p in ps if p["div"] in INGLESAS for e in (p["local"], p["visit"])}
+    quien = {(F.empareja(l, eq), F.empareja(v, eq)): (a, u) for l, v, a, u in lista}
+    for p in ps:
+        if p["div"] in INGLESAS and (p["local"], p["visit"]) in quien:
+            p["desig"] = quien[p["local"], p["visit"]]
+
+
 def noticia_arbitro(p, conocidos=()):
     a, b = p["nom"]
     if conocidos:   # ligas británicas: la prensa es inglesa y solo vale el titular que nombra a un árbitro del histórico
@@ -330,15 +372,25 @@ def reune(partidos, historico, hoy, avisos):
         p["ult"] = [ult.get(t["id"]) for t in p["espn"][2:4]] if p["espn"] else [None, None]
     idx = range(len(ps))
     nots = en_paralelo(lambda i: noticias(ps[i]), idx[:MAX_NOTICIAS], avisos, "Noticias", 3)
-    tabla = {d: M.arbitros(historico[d], hoy) for d in {p["div"] for p in ps if p["div"]}
-             if any((q["raw"].get("Referee") or "").strip() for q in historico[d][-50:])}
+    cuentas = {d: M.cuenta_arbitros(historico[d]) for d in {p["div"] for p in ps if p["div"]} | ({*INGLESAS} & {*historico} if any(p["div"] in INGLESAS for p in ps) else set())
+               if any((q["raw"].get("Referee") or "").strip() for q in historico[d][-50:])}
+    tabla = {d: M.arbitros(c) for d, c in cuentas.items()}
+    # los ingleses pitan en las cuatro categorías: si en una tienen pocos partidos, valen los de todas
+    suma = {}
+    for d in {*INGLESAS} & {*cuentas}:
+        for a, t in cuentas[d].items():
+            suma[a] = [x + y for x, y in zip(suma.get(a, [0] * 8), t)]
+    for d in {*INGLESAS} & {*tabla}:
+        tabla[d] |= {a: v for a, v in M.arbitros(suma).items() if tabla[d].get(a, (0,))[0] < M.MIN_ARBITRO}
+    if any(p["div"] in INGLESAS for p in ps):
+        pon_designaciones(ps, designaciones(hoy, avisos))
     ruta = os.path.join(F.CACHE, "contexto.json")   # si hoy falla Google News, valen los titulares de la vez anterior
     antes = {}
     if os.path.exists(ruta):
         with open(ruta, encoding="utf-8") as f:
             antes = json.load(f)["partidos"]
     # primero las ligas con estadísticas de árbitros, que son las que cambian las probabilidades; lo ya sabido no se vuelve a buscar
-    faltan = sorted((i for i in idx if not ps[i].get("arbitro") and (ps[i]["div"] in GRANDES or ps[i]["div"] in tabla or not ps[i]["div"])
+    faltan = sorted((i for i in idx if not ps[i].get("arbitro") and not ps[i].get("desig") and (ps[i]["div"] in GRANDES or ps[i]["div"] in tabla or not ps[i]["div"])
                      and not arbitro_en((antes.get(clave(ps[i]), {}).get("arbn") or [""])[0], tabla.get(ps[i]["div"], ()))),
                     key=lambda i: (ps[i]["hora"].date() > hoy + dt.timedelta(days=1), ps[i]["div"] not in tabla))
     narb = en_paralelo(lambda i: noticia_arbitro(ps[i], tabla.get(ps[i]["div"], ())), faltan[:40], avisos, "Árbitros", 3)
@@ -378,6 +430,9 @@ def reune(partidos, historico, hoy, avisos):
                 c["h2h"] = duelos(historico[p["div"]], p["local"], p["visit"])
         t = tabla.get(p["div"])
         nombre, enlace = p.get("arbitro"), None
+        if p.get("desig"):   # el anuncio oficial manda; en el histórico sale como "P Tierney"
+            nombre, enlace = p["desig"]
+            nombre = arbitro_en(nombre, t or ()) or nombre
         if narb.get(i):
             c["arbn"] = narb[i]
             if t and not nombre:

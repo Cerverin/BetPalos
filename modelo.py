@@ -44,9 +44,8 @@ MIN_ARBITRO = 5         # con menos partidos suyos es como no saber quién es
 PARTIDOS_ARBITRO = 15   # partidos "normales" que se suman a cada árbitro; con 15 es como mejor predice (3.408 partidos)
 
 
-def arbitros(partidos, hoy):
-    """{árbitro: (partidos, amarillas, rojas, faltas, factor de tarjetas, factor de faltas)}. El factor compara lo que
-    pita con lo que se esperaba de los equipos que le tocaron, no con la media a secas."""
+def cuenta_arbitros(partidos):
+    """{árbitro: sumas de sus partidos}: partidos, amarillas, rojas, faltas, y tarjetas y faltas reales y esperadas."""
     out, mods = {}, {}
     for p in partidos:
         a = (p["raw"].get("Referee") or "").strip()
@@ -63,9 +62,15 @@ def arbitros(partidos, hoy):
         if min(m.n[p["local"]], m.n[p["visit"]]) >= 5:
             t[4] += sum(p["tarjetas"]); t[5] += sum(m.media("tarjetas", p["local"], p["visit"]))
             t[6] += sum(p["faltas"]); t[7] += sum(m.media("faltas", p["local"], p["visit"]))
+    return out
+
+
+def arbitros(cuentas):
+    """{árbitro: (partidos, amarillas, rojas, faltas, factor de tarjetas, factor de faltas)}. El factor compara lo que
+    pita con lo que se esperaba de los equipos que le tocaron, no con la media a secas."""
     kt, kf = PARTIDOS_ARBITRO * 4, PARTIDOS_ARBITRO * 22
     return {a: (t[0], t[1] / t[0], t[2] / t[0], t[3] / t[0], (t[4] + kt) / (t[5] + kt), (t[6] + kf) / (t[7] + kf))
-            for a, t in out.items()}
+            for a, t in cuentas.items()}
 
 
 class Modelo:

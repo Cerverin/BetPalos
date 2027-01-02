@@ -25,4 +25,14 @@ q = ["P Tierney", "D England", "F Hallam", "S Barrott"]
 for t, a in (("Leeds United get Farai Hallam referee boost for Everton clash", "F Hallam"), ("Darren England to referee Ipswich vs Chelsea, Paul Tierney on VAR", "D England"),
              ("England referee blasted after Leeds v Everton", None), ("Barrott for Man Utd vs Newcastle, Paul Tierney for Man City", None)):
     assert X.arbitro_en(t, q) == a, (t, X.arbitro_en(t, q))
+# anuncios oficiales ingleses
+web = {"fixtures?": {"content": [{"altIds": {"opta": "g11"}, "teams": [{"team": {"name": "Manchester United"}}, {"team": {"name": "Leeds United"}}]}]},
+       "search/": {"hits": {"hit": [{"response": {"id": 7, "date": "2026-12-28T10:00", "title": "Premier League referee appointments: Matchweek 20 officials",
+                   "body": '<div data-match-reference="11"></div><p><strong>Referee:</strong> Paul Tierney. <strong>VAR:</strong> Tim Wood.</p><div data-match-reference="12"></div><p><strong>Referee:</strong> Rob Jones.</p>'}}]}}}
+efl = {"category/": '<a href="/news/2026/december/28/referee-appointments--29-december/">', "/28/": r"<h5>Plymouth Argyle v Luton Town (15:00)</h5>\n<p><br />Referee: Leigh Doughty<br />Assistant Referees: A B</p>\n<h5>Derby County v Stoke City</h5>\n<p>Referee: Jamie O'Connor<br />"}
+X.trae = lambda u, *a, **k: next((X.json.dumps(v).encode() for c, v in web.items() if c in u), None) or next(v.encode() for c, v in efl.items() if c in u)
+av = []; l = X.designaciones(ahora.date(), av)
+ps = [{"div": d, "local": a, "visit": b} for d, a, b in (("E0", "Man United", "Leeds"), ("E2", "Plymouth", "Luton"), ("E1", "Derby", "Stoke"), ("E1", "Stoke", "Derby"))]
+X.pon_designaciones(ps, l)
+assert not av and len(l) == 3 and [p.get("desig", [None])[0] for p in ps] == ["Paul Tierney", "Leigh Doughty", "Jamie O'Connor", None], (av, l, ps)
 print("bien")
